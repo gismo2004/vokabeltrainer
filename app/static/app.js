@@ -139,11 +139,12 @@ async function refreshLessons() {
 // --- speech ---------------------------------------------------------------
 
 let player = null;
+const audioUrl = (id) => `/api/audio/${id}?v=${state.config.audio_version || ""}`;
 function speak() {
   const cur = state.current;
   if (!cur || !state.englishText) return;
   player?.pause();
-  player = new Audio(`/api/audio/${cur.word_id}`);
+  player = new Audio(audioUrl(cur.word_id));
   player.play().catch(() => browserSpeak(state.englishText));
 }
 
@@ -312,7 +313,7 @@ async function showWords(lesson) {
           title: "Vorlesen",
           onclick: () => {
             player?.pause();
-            player = new Audio(`/api/audio/${w.id}`);
+            player = new Audio(audioUrl(w.id));
             player.play().catch(() => browserSpeak(w.en_display));
           },
         }, "🔊")),

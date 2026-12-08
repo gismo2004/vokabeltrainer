@@ -31,6 +31,12 @@ class Speech:
     def enabled(self) -> bool:
         return bool(self.url)
 
+    @property
+    def version(self) -> str:
+        """Changes with voice and speed; part of the audio URL so browsers
+        never keep playing a recording made with old settings."""
+        return hashlib.sha1(f"{self.voice}|{self.speed}".encode()).hexdigest()[:10]
+
     def path_for(self, text: str) -> Path:
         key = hashlib.sha1(f"{self.voice}|{self.speed}|{text}".encode()).hexdigest()
         return self.cache_dir / f"{key}.mp3"

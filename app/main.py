@@ -63,7 +63,7 @@ def healthz():
 
 @app.get("/api/config")
 def config():
-    return {"tts": speech.enabled, "spelling": spelling.enabled()}
+    return {"tts": speech.enabled, "spelling": spelling.enabled(), "audio_version": speech.version}
 
 
 # --- learners -------------------------------------------------------------
@@ -311,6 +311,8 @@ def audio(word_id: int):
     path = speech.get(checking.speech_text(word["en"]))
     if path is None:
         raise HTTPException(503, "Sprachausgabe nicht verfügbar.")
+    # Safe to cache: a word id never changes its text, and the URL carries
+    # ?v=<voice/speed version> from /api/config.
     return FileResponse(path, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
 
 
