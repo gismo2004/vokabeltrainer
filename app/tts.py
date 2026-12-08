@@ -17,6 +17,7 @@ import logging
 import queue
 import re
 import threading
+import time
 import wave
 from pathlib import Path
 
@@ -148,9 +149,19 @@ class Speech:
             if self.enabled and t and not self.path_for(t).exists():
                 self._queue.put(t)
 
+    def _ready(self) -> bool:
+        try:
+            return httpx.get(f"{self.url}/v1/audio/voices", timeout=10).is_success
+        except httpx.HTTPError:
+            return False
+
     def _worker(self) -> None:
         while True:
             text = self._queue.get()
+            # Kokoro starts slower than the app (sidecar): wait for it instead
+            # of giving up on everything queued at startup.
+            while not self._ready():
+                time.sleep(5)
             try:
                 self.get(text)
             except Exception:  # keep the worker alive
