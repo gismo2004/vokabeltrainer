@@ -204,8 +204,41 @@ def _lesson_ids(lessons_param: str) -> list[int]:
     return ids
 
 
+def _int_list(param: str) -> set[int]:
+    try:
+        return {int(x) for x in param.split(",") if x.strip()}
+    except ValueError as e:
+        raise HTTPException(400, "Ungültige Liste.") from e
+
+
+def _pairs(param: str) -> set[tuple[int, str]]:
+    """'12:de_en,15:en_de' -> {(12, 'de_en'), (15, 'en_de')}"""
+    out = set()
+    for item in param.split(","):
+        if not item.strip():
+            continue
+        wid, _, direction = item.partition(":")
+        if direction not in DIRECTIONS or not wid.isdigit():
+            raise HTTPException(400, "Ungültige Wortliste.")
+        out.add((int(wid), direction))
+    return out
+
+
 @app.get("/api/next")
-def next_word(learner: int, lessons: str, mode: str = "random", exclude: int | None = None):
+def next_word(
+    learner: int,
+    lessons: str,
+    mode: str = "random",
+    exclude: str = "",
+    last: int | None = None,
+    only: str = "",
+):
+    """Pick the next word, weighted towards low Leitner boxes.
+
+    exclude: word ids already asked in this round (skipped while others remain),
+    last: the word just asked (never twice in a row if avoidable),
+    only: "id:direction" pairs to restrict the round to (repeat the mistakes).
+    """
     if mode not in (*DIRECTIONS, "random"):
         raise HTTPException(400, "Unbekannter Modus.")
     ids = _lesson_ids(lessons)
@@ -222,8 +255,19 @@ def next_word(learner: int, lessons: str, mode: str = "random", exclude: int | N
             [learner, *ids],
         )
     }
-    directions = DIRECTIONS if mode == "random" else (mode,)
-    pool = [(w, d) for w in words for d in directions if len(words) == 1 or w["id"] != exclude]
+    if only:
+        wanted = _pairs(only)
+        pool = [(w, d) for w in words for d in DIRECTIONS if (w["id"], d) in wanted]
+    else:
+        directions = DIRECTIONS if mode == "random" else (mode,)
+        pool = [(w, d) for w in words for d in directions]
+    if not pool:
+        raise HTTPException(404, "Keine passenden Vokabeln gefunden.")
+    skip = _int_list(exclude)
+    fresh = [(w, d) for w, d in pool if w["id"] not in skip]
+    pool = fresh or pool
+    if last is not None and len({w["id"] for w, _ in pool}) > 1:
+        pool = [(w, d) for w, d in pool if w["id"] != last]
     weights = [BOX_WEIGHT[boxes.get((w["id"], d), 1)] for w, d in pool]
     word, direction = random.choices(pool, weights=weights)[0]
     prompt_field = word["de"] if direction == "de_en" else word["en"]
@@ -298,6 +342,41 @@ def stats(learner: int, lessons: str):
         d["en"], d["de"] = checking.display(r["en"]), checking.display(r["de"])
         out.append(d)
     return out
+
+
+# --- rounds (practice sessions) ------------------------------------------
+
+
+class RoundIn(BaseModel):
+    learner: int
+    lessons: str = Field(max_length=500)
+    mode: str = Field(max_length=20)
+    correct: int = Field(ge=0)
+    almost: int = Field(ge=0)
+    wrong: int = Field(ge=0)
+
+
+@app.post("/api/rounds")
+def save_round(body: RoundIn):
+    if body.correct + body.almost + body.wrong == 0:
+        raise HTTPException(400, "Leere Runde.")
+    with db.tx() as c:
+        rid = c.execute(
+            """INSERT INTO rounds(learner_id, lessons, mode, correct, almost, wrong)
+               VALUES (?, ?, ?, ?, ?, ?)""",
+            (body.learner, body.lessons, body.mode, body.correct, body.almost, body.wrong),
+        ).lastrowid
+    return {"id": rid}
+
+
+@app.get("/api/rounds")
+def rounds(learner: int, limit: int = 15):
+    rows = db.query(
+        """SELECT id, finished_at, lessons, mode, correct, almost, wrong FROM rounds
+           WHERE learner_id = ? ORDER BY id DESC LIMIT ?""",
+        (learner, min(max(limit, 1), 100)),
+    )
+    return [dict(r) for r in rows]
 
 
 # --- audio ----------------------------------------------------------------

@@ -194,8 +194,32 @@ def test_next_excludes_last_word(client):
     lesson = upload(client, "a;b\nc;d\n").json()["lesson_id"]
     first = client.get("/api/next", params={"learner": learner, "lessons": lesson}).json()["word_id"]
     for _ in range(20):
-        nxt = client.get("/api/next", params={"learner": learner, "lessons": lesson, "exclude": first}).json()
+        nxt = client.get("/api/next", params={"learner": learner, "lessons": lesson, "last": first}).json()
         assert nxt["word_id"] != first
+
+
+def test_round_features(client):
+    learner = client.post("/api/learners", json={"name": "A"}).json()["id"]
+    lesson = upload(client, "a;b\nc;d\ne;f\n").json()["lesson_id"]
+    words = {w["en"]: w["id"] for w in client.get(f"/api/lessons/{lesson}/words").json()}
+    p = {"learner": learner, "lessons": lesson, "mode": "de_en"}
+    # each word once: excluded ids are skipped while others remain
+    seen = []
+    for _ in range(3):
+        seen.append(client.get("/api/next", params={**p, "exclude": ",".join(map(str, seen))}).json()["word_id"])
+    assert sorted(seen) == sorted(words.values())
+    # repeat mistakes: only the given pairs, in their direction
+    for _ in range(10):
+        r = client.get("/api/next", params={**p, "only": f"{words['c']}:en_de"}).json()
+        assert (r["word_id"], r["direction"], r["prompt"]) == (words["c"], "en_de", "c")
+    assert client.get("/api/next", params={**p, "only": "x:y"}).status_code == 400
+    # rounds are stored per learner, newest first
+    for c in (3, 5):
+        client.post("/api/rounds", json={"learner": learner, "lessons": "Farben", "mode": "random", "correct": c, "almost": 1, "wrong": 0})
+    got = client.get("/api/rounds", params={"learner": learner}).json()
+    assert [r["correct"] for r in got] == [5, 3]
+    bad = {"learner": learner, "lessons": "x", "mode": "random", "correct": 0, "almost": 0, "wrong": 0}
+    assert client.post("/api/rounds", json=bad).status_code == 400
 
 
 def test_upload_errors(client):

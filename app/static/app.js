@@ -4,6 +4,8 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 
 const state = {
+  round: null,
+  lastMissed: [],
   config: { tts: false, spelling: false },
   learner: null,
   lessons: [],
@@ -133,6 +135,7 @@ function renderPicker(target, storageKey, onChange, cls = "chip") {
 async function refreshLessons() {
   state.lessons = await api("/api/lessons");
   renderPicker("#lesson-picker", "practiceLessons", null, "tile");
+  updateAllLabel();
   renderPicker("#stats-picker", "statsLessons", loadStats);
 }
 
@@ -166,29 +169,83 @@ $("#speak").addEventListener("click", () => {
 
 const mode = () => $("input[name=mode]:checked").value;
 const activeInput = () => (state.current?.direction === "de_en" ? $("#in-en") : $("#in-de"));
+const MODE_LABEL = { de_en: "DE→EN", en_de: "EN→DE", random: "gemischt", retry: "Fehler wiederholen" };
+
+function selectedWordCount() {
+  const ids = selectedLessons("#lesson-picker");
+  return state.lessons.filter((l) => ids.includes(l.id)).reduce((n, l) => n + l.words, 0);
+}
+
+function updateAllLabel() {
+  const n = selectedWordCount();
+  $("#count-all").replaceChildren("Alle", el("small", {}, n ? `${n} Wörter, jedes einmal` : "jedes Wort einmal"));
+}
+$("#lesson-picker").addEventListener("change", updateAllLabel);
+
+// One practice round: its length, what was asked and what went wrong.
+function newRound(retryPairs = null) {
+  const choice = $("input[name=count]:checked").value;
+  const total = retryPairs
+    ? retryPairs.length
+    : choice === "endless"
+      ? null
+      : choice === "all"
+        ? selectedWordCount()
+        : Math.min(Number(choice), selectedWordCount() * (mode() === "random" ? 2 : 1));
+  state.round = {
+    total, // null = no end
+    asked: 0,
+    seen: [],
+    retry: retryPairs,
+    missed: new Map(), // "id:dir" -> {prompt, expected, answer}
+    lessons: state.lessons.filter((l) => selectedLessons("#lesson-picker").includes(l.id)).map((l) => l.name).join(", "),
+    mode: retryPairs ? "retry" : mode(),
+  };
+  state.score = { correct: 0, almost: 0, wrong: 0 };
+  state.current = null;
+  updateScore();
+}
+
+async function startRound(retryPairs = null) {
+  newRound(retryPairs);
+  $("#setup").classList.add("hidden");
+  $("#summary").classList.add("hidden");
+  $("#quiz").classList.remove("hidden");
+  await nextWord();
+}
 
 $("#start").addEventListener("click", async () => {
   if (!state.learner) return msg($("#setup-msg"), "Bitte zuerst oben mit ＋ eine Person anlegen.", "error");
   if (!selectedLessons("#lesson-picker").length) return msg($("#setup-msg"), "Bitte mindestens eine Lektion auswählen.", "error");
   msg($("#setup-msg"), "");
-  state.score = { correct: 0, almost: 0, wrong: 0 };
-  updateScore();
-  $("#setup").classList.add("hidden");
-  $("#quiz").classList.remove("hidden");
-  await nextWord();
+  await startRound();
 });
 
 function stopQuiz() {
   player?.pause();
   state.current = null;
+  state.round = null;
   $("#quiz").classList.add("hidden");
+  $("#summary").classList.add("hidden");
   $("#setup").classList.remove("hidden");
   msg($("#setup-msg"), "");
 }
-$("#stop").addEventListener("click", stopQuiz);
+
+// "Beenden": with answers given, show how the round went first.
+$("#stop").addEventListener("click", () => {
+  const answered = state.score.correct + state.score.almost + state.score.wrong;
+  if (state.round && answered) showSummary();
+  else stopQuiz();
+});
 
 function updateScore() {
   for (const k of ["correct", "almost", "wrong"]) $(`#s-${k}`).textContent = state.score[k];
+  const r = state.round;
+  if (!r) return;
+  const done = state.score.correct + state.score.almost + state.score.wrong;
+  $("#progress").classList.toggle("endless", !r.total);
+  $("#progress-text").textContent = r.total ? `${done} / ${r.total}` : `${done} beantwortet`;
+  $("#progress-bar").style.width = r.total ? `${(100 * done) / r.total}%` : "0";
 }
 
 function renderBox(box) {
@@ -196,12 +253,16 @@ function renderBox(box) {
 }
 
 async function nextWord() {
+  const r = state.round;
+  if (r.total && r.asked >= r.total) return showSummary();
   const params = new URLSearchParams({
     learner: state.learner,
     lessons: selectedLessons("#lesson-picker").join(","),
     mode: mode(),
   });
-  if (state.current) params.set("exclude", state.current.word_id);
+  if (!r.retry) params.set("exclude", r.seen.join(","));
+  if (state.current) params.set("last", state.current.word_id);
+  if (r.retry) params.set("only", r.retry.filter((p) => !r.seen.includes(p)).join(",") || r.retry.join(","));
   let cur;
   try {
     cur = await api(`/api/next?${params}`);
@@ -209,6 +270,11 @@ async function nextWord() {
     stopQuiz();
     return msg($("#setup-msg"), e.message, "error");
   }
+  r.asked++;
+  // Retry rounds track id:direction pairs, normal rounds word ids.
+  r.seen.push(r.retry ? `${cur.word_id}:${cur.direction}` : cur.word_id);
+  // Once every word was asked, start over so long rounds keep going.
+  if (!r.retry && r.seen.length >= selectedWordCount()) r.seen = [];
   state.current = cur;
   state.answered = false;
   const toEnglish = cur.direction === "de_en";
@@ -232,6 +298,62 @@ async function nextWord() {
   if (!toEnglish && $("#autoplay").checked) speak();
 }
 
+// --- round summary ----------------------------------------------------------
+
+const VERDICTS = [
+  [0.9, "Super! 🌟"],
+  [0.7, "Gut gemacht! 👍"],
+  [0.5, "Weiter so, das wird! 💪"],
+  [0, "Nicht aufgeben – nochmal üben hilft! 🙂"],
+];
+
+async function showSummary() {
+  player?.pause();
+  const r = state.round;
+  const { correct, almost, wrong } = state.score;
+  const total = correct + almost + wrong;
+  // "fast richtig" counts half for the verdict.
+  const quote = (correct + almost / 2) / total;
+  $("#sum-title").textContent = VERDICTS.find(([min]) => quote >= min)[1];
+  $("#sum-big").replaceChildren(el("b", {}, `${correct}`), ` von ${total} richtig`, almost ? `, ${almost} fast` : "");
+  const pct = (n) => `${(100 * n) / total}%`;
+  $("#sum-bar").replaceChildren(
+    el("span", { class: "b-ok", style: `width:${pct(correct)}` }),
+    el("span", { class: "b-almost", style: `width:${pct(almost)}` }),
+    el("span", { class: "b-bad", style: `width:${pct(wrong)}` }),
+  );
+  $("#sum-legend").replaceChildren(
+    el("li", {}, `✅ richtig: ${correct}`),
+    el("li", {}, `🟡 fast: ${almost}`),
+    el("li", {}, `❌ falsch: ${wrong}`),
+  );
+  const missed = [...r.missed.entries()];
+  $("#sum-missed-box").classList.toggle("hidden", !missed.length);
+  $("#sum-retry").classList.toggle("hidden", !missed.length);
+  $("#sum-missed tbody").replaceChildren(
+    ...missed.map(([, m]) =>
+      el("tr", {}, el("td", {}, m.prompt), el("td", {}, "→"), el("td", {}, el("b", {}, m.expected), m.answer ? el("small", {}, ` (du: ${m.answer})`) : "")),
+    ),
+  );
+  $("#quiz").classList.add("hidden");
+  $("#summary").classList.remove("hidden");
+  state.lastMissed = missed.map(([key]) => key);
+  try {
+    await api("/api/rounds", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ learner: state.learner, lessons: r.lessons, mode: r.mode, correct, almost, wrong }),
+    });
+  } catch {
+    /* the summary is still shown; history just misses this round */
+  }
+  state.round = null;
+}
+
+$("#sum-retry").addEventListener("click", () => startRound(state.lastMissed));
+$("#sum-again").addEventListener("click", () => startRound());
+$("#sum-done").addEventListener("click", stopQuiz);
+
 const FEEDBACK = {
   correct: ["Richtig! 🎉", ""],
   almost: ["Fast richtig – kleiner Tippfehler.", "Richtig geschrieben: "],
@@ -242,6 +364,7 @@ const FEEDBACK = {
 $("#answer-form").addEventListener("submit", async (e) => {
   e.preventDefault();
   if (state.answered) return nextWord();
+  if (!state.current) return;
   const cur = state.current;
   const input = activeInput();
   const r = await api("/api/answer", {
@@ -251,6 +374,9 @@ $("#answer-form").addEventListener("submit", async (e) => {
   });
   state.answered = true;
   state.score[r.result]++;
+  if (r.result !== "correct") {
+    state.round.missed.set(`${cur.word_id}:${cur.direction}`, { prompt: cur.prompt, expected: r.expected, answer: input.value.trim() });
+  }
   updateScore();
   renderBox(r.box);
   input.readOnly = true;
@@ -267,7 +393,8 @@ $("#answer-form").addEventListener("submit", async (e) => {
     $("#speak").disabled = false;
     if ($("#autoplay").checked) speak();
   }
-  $("#check").textContent = "Weiter ⏎";
+  const last = state.round.total && state.round.asked >= state.round.total;
+  $("#check").textContent = last ? "Auswertung ▶" : "Weiter ⏎";
   $("#check").focus();
 });
 
@@ -510,15 +637,46 @@ $("#ed-save").addEventListener("click", async () => {
 
 const stars = (b) => (b ? "★".repeat(b) + "☆".repeat(5 - b) : "–");
 
+async function loadRounds() {
+  const list = $("#rounds");
+  if (!state.learner) return list.replaceChildren();
+  const rows = await api(`/api/rounds?learner=${state.learner}&limit=10`);
+  if (!rows.length) return list.replaceChildren(el("li", {}, "Noch keine Runde beendet."));
+  const fmt = new Intl.DateTimeFormat("de-AT", { day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit" });
+  list.replaceChildren(
+    ...rows.map((r) => {
+      const total = r.correct + r.almost + r.wrong;
+      const pct = (n) => `${(100 * n) / total}%`;
+      return el(
+        "li",
+        {},
+        el(
+          "div",
+          { class: "grow" },
+          el("div", {}, el("b", {}, `${r.correct} / ${total}`), " richtig", r.almost ? ` · ${r.almost} fast` : "", " ", el("small", {}, `· ${r.lessons} · ${MODE_LABEL[r.mode] || r.mode}`)),
+          el(
+            "div",
+            { class: "bar small" },
+            el("span", { class: "b-ok", style: `width:${pct(r.correct)}` }),
+            el("span", { class: "b-almost", style: `width:${pct(r.almost)}` }),
+            el("span", { class: "b-bad", style: `width:${pct(r.wrong)}` }),
+          ),
+        ),
+        el("small", { class: "when" }, fmt.format(new Date(r.finished_at.replace(" ", "T") + "Z"))),
+      );
+    }),
+  );
+}
+
 async function loadStats() {
   if (!state.lessons.length) await refreshLessons();
+  loadRounds();
   const ids = selectedLessons("#stats-picker");
   const body = $("#stats-table tbody");
   if (!state.learner || !ids.length) {
-    return body.replaceChildren(el("tr", {}, el("td", { colspan: 3 }, "Lektion(en) auswählen.")));
+    return body.replaceChildren(el("tr", {}, el("td", { colspan: 5 }, "Lektion(en) auswählen.")));
   }
   const rows = await api(`/api/stats?learner=${state.learner}&lessons=${ids.join(",")}`);
-  // Three narrow columns so everything fits on a phone without scrolling.
   body.replaceChildren(
     ...rows.map((r) =>
       el(
@@ -528,16 +686,12 @@ async function loadStats() {
         el(
           "td",
           { class: "stars" },
-          el("div", { title: "Deutsch → Englisch" }, el("small", {}, "DE→EN "), stars(r.box_de_en)),
-          el("div", { title: "Englisch → Deutsch" }, el("small", {}, "EN→DE "), stars(r.box_en_de)),
+          el("div", { title: "Deutsch → Englisch" }, el("small", {}, "→EN "), stars(r.box_de_en)),
+          el("div", { title: "Englisch → Deutsch" }, el("small", {}, "→DE "), stars(r.box_en_de)),
         ),
-        el(
-          "td",
-          { class: "counts" },
-          el("span", { class: "c-ok", title: "richtig" }, `✅ ${r.correct}`),
-          el("span", { class: "c-almost", title: "fast richtig" }, `🟡 ${r.almost}`),
-          el("span", { class: r.wrong ? "c-bad has" : "c-bad", title: "falsch" }, `❌ ${r.wrong}`),
-        ),
+        el("td", { class: "num" }, r.correct),
+        el("td", { class: "num" }, r.almost),
+        el("td", { class: r.wrong ? "num bad" : "num" }, r.wrong),
       ),
     ),
   );

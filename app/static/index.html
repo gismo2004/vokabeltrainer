@@ -35,9 +35,32 @@
           <label class="mode"><input type="radio" name="mode" value="en_de"><span>🇬🇧 → 🇩🇪<small>Englisch nach Deutsch</small></span></label>
           <label class="mode"><input type="radio" name="mode" value="random" checked><span>🔀<small>Gemischt</small></span></label>
         </div>
+        <h2><span class="step">3</span> Wie viele Wörter?</h2>
+        <div class="modes counts-pick">
+          <label class="mode"><input type="radio" name="count" value="10" checked><span>10</span></label>
+          <label class="mode"><input type="radio" name="count" value="20"><span>20</span></label>
+          <label class="mode"><input type="radio" name="count" value="all"><span id="count-all">Alle</span></label>
+          <label class="mode"><input type="radio" name="count" value="endless"><span>∞<small>ohne Ende</small></span></label>
+        </div>
         <label class="option"><input type="checkbox" id="autoplay" checked> Englisches Wort automatisch vorlesen</label>
         <button id="start" class="primary big">Los geht's ▶</button>
         <p id="setup-msg" class="msg"></p>
+      </div>
+
+      <div id="summary" class="card hidden">
+        <h2 id="sum-title"></h2>
+        <p class="sum-big" id="sum-big"></p>
+        <div class="bar" id="sum-bar"></div>
+        <ul class="sum-legend" id="sum-legend"></ul>
+        <div id="sum-missed-box">
+          <h3>Diese Wörter üben wir nochmal:</h3>
+          <table id="sum-missed"><tbody></tbody></table>
+        </div>
+        <div class="actions wrap">
+          <button id="sum-retry" class="primary">🔁 Fehler nochmal üben</button>
+          <button id="sum-again">Neue Runde</button>
+          <button id="sum-done">Fertig</button>
+        </div>
       </div>
 
       <div id="quiz" class="card hidden">
@@ -47,6 +70,7 @@
           <span>❌ <b id="s-wrong">0</b></span>
           <span class="boxes" id="box" title="Lernstufe dieser Vokabel (1–5)"></span>
         </div>
+        <div class="progress" id="progress"><div class="progress-bar" id="progress-bar"></div><span id="progress-text"></span></div>
         <form id="answer-form" autocomplete="off">
           <div class="field" id="field-en">
             <label for="in-en">🇬🇧 Englisch</label>
@@ -129,10 +153,14 @@ the weather  | das Wetter</pre>
     <!-- Statistik -->
     <section id="view-stats" class="hidden">
       <div class="card">
-        <h2>Statistik</h2>
+        <h2>Letzte Übungen</h2>
+        <ul id="rounds" class="list rounds"></ul>
+      </div>
+      <div class="card">
+        <h2>Wörter</h2>
         <div id="stats-picker" class="picker"></div>
         <table id="stats-table">
-          <thead><tr><th>Vokabel</th><th>Lernstufe</th><th>Antworten</th></tr></thead>
+          <thead><tr><th>Vokabel</th><th>Lernstufe</th><th title="richtig">✅</th><th title="fast richtig">🟡</th><th title="falsch">❌</th></tr></thead>
           <tbody></tbody>
         </table>
       </div>

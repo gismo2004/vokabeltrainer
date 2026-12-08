@@ -34,6 +34,17 @@ CREATE TABLE IF NOT EXISTS progress (
     last_seen TEXT,
     PRIMARY KEY (learner_id, word_id, direction)
 );
+CREATE TABLE IF NOT EXISTS rounds (
+    id INTEGER PRIMARY KEY,
+    learner_id INTEGER NOT NULL REFERENCES learners(id) ON DELETE CASCADE,
+    finished_at TEXT NOT NULL DEFAULT (datetime('now')),
+    lessons TEXT NOT NULL,
+    mode TEXT NOT NULL,
+    correct INTEGER NOT NULL,
+    almost INTEGER NOT NULL,
+    wrong INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS rounds_learner ON rounds(learner_id, id);
 """
 
 
