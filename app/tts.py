@@ -71,6 +71,16 @@ class Speech:
             tmp.replace(path)
             return path
 
+    def prune(self, texts: list[str]) -> int:
+        """Delete cached files not needed for texts; return how many."""
+        keep = {self.path_for(t).name for t in texts}
+        removed = 0
+        for f in self.cache_dir.glob("*"):
+            if f.name not in keep:
+                f.unlink(missing_ok=True)
+                removed += 1
+        return removed
+
     def prefetch(self, texts: list[str]) -> None:
         for t in texts:
             if self.enabled and t and not self.path_for(t).exists():

@@ -4,6 +4,7 @@ const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 
 const state = {
+  config: { tts: false, spelling: false },
   learner: null,
   lessons: [],
   current: null, // {word_id, direction, prompt, box}
@@ -64,7 +65,9 @@ async function loadLearners() {
 $("#learner").addEventListener("change", (e) => {
   state.learner = Number(e.target.value) || null;
   localStorage.setItem("learner", state.learner);
-  if (!$("#view-stats").classList.contains("hidden")) loadStats();
+  // Another person: back to the start page, nothing of the last session stays.
+  stopQuiz();
+  show("practice");
 });
 
 $("#add-learner").addEventListener("click", async () => {
@@ -77,6 +80,8 @@ $("#add-learner").addEventListener("click", async () => {
   });
   localStorage.setItem("learner", l.id);
   await loadLearners();
+  stopQuiz();
+  show("practice");
 });
 
 // --- lesson pickers -------------------------------------------------------
@@ -85,11 +90,12 @@ function selectedLessons(picker) {
   return $$(`${picker} input:checked`).map((i) => Number(i.value));
 }
 
-function renderPicker(target, storageKey, onChange) {
-  const saved = JSON.parse(localStorage.getItem(storageKey) || "[]");
+function renderPicker(target, storageKey, onChange, cls = "chip") {
+  let saved = JSON.parse(localStorage.getItem(storageKey) || "[]");
+  if (state.lessons.length === 1) saved = [state.lessons[0].id];
   const box = $(target);
   if (!state.lessons.length) {
-    box.replaceChildren(el("p", { class: "msg" }, "Noch keine Lektionen – lade unter „Lektionen“ eine CSV-Datei hoch."));
+    box.replaceChildren(el("p", { class: "msg" }, "Noch keine Lektionen – unter „Lektionen“ eine Excel- oder CSV-Datei hochladen."));
     return;
   }
   box.replaceChildren(
@@ -100,14 +106,17 @@ function renderPicker(target, storageKey, onChange) {
         localStorage.setItem(storageKey, JSON.stringify(selectedLessons(target)));
         onChange?.();
       });
-      return el("label", { class: "chip" }, input, ` ${l.name} `, el("small", {}, `(${l.words})`));
+      if (cls === "tile") {
+        return el("label", { class: "tile" }, input, el("span", { class: "tile-name" }, l.name), el("small", {}, `${l.words} Vokabeln`));
+      }
+      return el("label", { class: cls }, input, ` ${l.name} `, el("small", {}, `(${l.words})`));
     }),
   );
 }
 
 async function refreshLessons() {
   state.lessons = await api("/api/lessons");
-  renderPicker("#lesson-picker", "practiceLessons");
+  renderPicker("#lesson-picker", "practiceLessons", null, "tile");
   renderPicker("#stats-picker", "statsLessons", loadStats);
 }
 
@@ -152,11 +161,14 @@ $("#start").addEventListener("click", async () => {
   await nextWord();
 });
 
-$("#stop").addEventListener("click", () => {
+function stopQuiz() {
   player?.pause();
+  state.current = null;
   $("#quiz").classList.add("hidden");
   $("#setup").classList.remove("hidden");
-});
+  msg($("#setup-msg"), "");
+}
+$("#stop").addEventListener("click", stopQuiz);
 
 function updateScore() {
   for (const k of ["correct", "almost", "wrong"]) $(`#s-${k}`).textContent = state.score[k];
@@ -177,7 +189,7 @@ async function nextWord() {
   try {
     cur = await api(`/api/next?${params}`);
   } catch (e) {
-    $("#stop").click();
+    stopQuiz();
     return msg($("#setup-msg"), e.message, "error");
   }
   state.current = cur;
@@ -206,6 +218,7 @@ async function nextWord() {
 const FEEDBACK = {
   correct: ["Richtig! 🎉", ""],
   almost: ["Fast richtig – kleiner Tippfehler.", "Richtig geschrieben: "],
+  case: ["Fast richtig – achte auf Groß- und Kleinschreibung.", "Richtig geschrieben: "],
   wrong: ["Leider falsch.", "Richtig wäre: "],
 };
 
@@ -225,7 +238,7 @@ $("#answer-form").addEventListener("submit", async (e) => {
   renderBox(r.box);
   input.readOnly = true;
   input.closest(".field").classList.add(r.result);
-  const [title, prefix] = FEEDBACK[r.result];
+  const [title, prefix] = FEEDBACK[r.hint === "case" ? "case" : r.result];
   const fb = $("#feedback");
   fb.className = `feedback ${r.result}`;
   fb.replaceChildren(el("strong", {}, title));
@@ -253,13 +266,15 @@ async function loadLessons() {
         "li",
         {},
         el("span", { class: "grow" }, `${l.name} `, el("small", {}, `${l.words} Vokabeln`)),
-        el("button", { onclick: () => showWords(l) }, "Ansehen"),
+        el("button", { onclick: () => showWords(l), title: "Anhören" }, "🔊"),
+        el("button", { onclick: () => editLesson(l) }, "Bearbeiten"),
         el("button", {
           class: "danger",
           onclick: async () => {
             if (!confirm(`Lektion „${l.name}“ mit allen Lernständen löschen?`)) return;
             await api(`/api/lessons/${l.id}`, { method: "DELETE" });
             $("#word-card").classList.add("hidden");
+            closeEditor();
             loadLessons();
           },
         }, "Löschen"),
@@ -282,11 +297,11 @@ async function showWords(lesson) {
           onclick: () => {
             player?.pause();
             player = new Audio(`/api/audio/${w.id}`);
-            player.play().catch(() => browserSpeak(w.en));
+            player.play().catch(() => browserSpeak(w.en_display));
           },
         }, "🔊")),
-        el("td", {}, w.en),
-        el("td", {}, w.de),
+        el("td", {}, w.en_display),
+        el("td", {}, w.de_display),
       ),
     ),
   );
@@ -294,25 +309,159 @@ async function showWords(lesson) {
   $("#word-card").scrollIntoView({ behavior: "smooth" });
 }
 
-$("#upload-form").addEventListener("submit", async (e) => {
-  e.preventDefault();
-  const out = $("#upload-msg");
+// --- lesson editor: upload preview, spell check, edit, save ---------------
+
+const editor = { id: null };
+
+function openEditor(title, id, name, words) {
+  editor.id = id;
+  $("#editor-title").textContent = title;
+  $("#ed-name").value = name;
+  $("#ed-table tbody").replaceChildren(...words.map((w) => editorRow(w.en, w.de)));
+  if (!words.length) $("#ed-table tbody").append(editorRow("", ""));
+  msg($("#ed-msg"), "");
+  $("#word-card").classList.add("hidden");
+  $("#editor").classList.remove("hidden");
+  $("#editor").scrollIntoView({ behavior: "smooth" });
+  spellcheckAll();
+}
+
+function closeEditor() {
+  editor.id = null;
+  $("#editor").classList.add("hidden");
+}
+
+function editorCell(value, lang) {
+  const input = el("input", { lang, spellcheck: "false", autocapitalize: "off" });
+  input.value = value;
+  input.dataset.lang = lang;
+  const issues = el("div", { class: "issues" });
+  input.addEventListener("change", () => spellcheckRows([input.closest("tr")]));
+  return el("td", {}, input, issues);
+}
+
+function editorRow(en, de) {
+  const tr = el("tr", {}, editorCell(en, "en"), editorCell(de, "de"));
+  tr.append(el("td", {}, el("button", { class: "danger", title: "Zeile löschen", onclick: () => { tr.remove(); updateSpellSummary(); } }, "✕")));
+  return tr;
+}
+
+function rowWords(rows) {
+  return rows.map((tr) => {
+    const [en, de] = tr.querySelectorAll("input");
+    return { en: en.value, de: de.value };
+  });
+}
+
+function showIssues(td, issues) {
+  const input = td.querySelector("input");
+  const box = td.querySelector(".issues");
+  input.classList.toggle("misspelled", issues.length > 0);
+  box.replaceChildren(
+    ...issues.map((i) =>
+      el(
+        "div",
+        {},
+        el("span", { class: "bad-word" }, i.word),
+        i.suggestions.length ? " → " : " (unbekannt)",
+        ...i.suggestions.map((s) =>
+          el("button", {
+            class: "suggestion",
+            title: "Übernehmen",
+            onclick: () => {
+              input.value = input.value.replace(new RegExp(`(^|[^\\p{L}])${escapeRe(i.word)}(?![\\p{L}])`, "u"), `$1${s}`);
+              spellcheckRows([td.closest("tr")]);
+            },
+          }, s),
+        ),
+      ),
+    ),
+  );
+}
+
+const escapeRe = (s) => s.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+
+async function spellcheckRows(rows) {
+  if (!state.config.spelling || !rows.length) return;
+  const result = await api("/api/spellcheck", {
+    method: "POST",
+    headers: { "Content-Type": "application/json" },
+    body: JSON.stringify({ words: rowWords(rows) }),
+  });
+  rows.forEach((tr, i) => {
+    const [tdEn, tdDe] = tr.querySelectorAll("td");
+    showIssues(tdEn, result[i].en);
+    showIssues(tdDe, result[i].de);
+  });
+  updateSpellSummary();
+}
+
+function spellcheckAll() {
+  return spellcheckRows([...$("#ed-table tbody").children]);
+}
+
+function updateSpellSummary() {
+  if (!state.config.spelling) return msg($("#ed-spell"), "Rechtschreibprüfung nicht verfügbar.");
+  const n = $$("#ed-table input.misspelled").length;
+  msg(
+    $("#ed-spell"),
+    n ? `⚠️ ${n} Feld(er) mit unbekannten Wörtern – bitte prüfen (Vorschlag antippen zum Übernehmen).` : "✅ Rechtschreibung geprüft, nichts gefunden.",
+    n ? "warn" : "ok",
+  );
+}
+
+$("#file").addEventListener("change", async (e) => {
+  const file = e.target.files[0];
+  if (!file) return;
   const fd = new FormData();
-  fd.append("file", $("#file").files[0]);
-  fd.append("name", $("#lesson-name").value);
+  fd.append("file", file);
   fd.append("order", $("input[name=order]:checked").value);
-  msg(out, "Lade hoch …");
+  msg($("#file-msg"), "Lese Datei …");
   try {
-    const r = await api("/api/lessons", { method: "POST", body: fd });
-    let text = r.updated
-      ? `„${r.name}“ aktualisiert: ${r.added} neu, ${r.kept} unverändert, ${r.removed} entfernt.`
-      : `„${r.name}“ angelegt mit ${r.added} Vokabeln.`;
-    if (r.skipped) text += ` ${r.skipped} Zeile(n) übersprungen (leer oder doppelt).`;
-    msg(out, text, "ok");
-    e.target.reset();
+    const r = await api("/api/lessons/read", { method: "POST", body: fd });
+    msg($("#file-msg"), r.skipped ? `${r.skipped} Zeile(n) übersprungen (leer oder doppelt).` : "");
+    openEditor("Neue Lektion prüfen", null, r.name, r.words);
+  } catch (err) {
+    msg($("#file-msg"), err.message, "error");
+  }
+  e.target.value = "";
+});
+
+$("#new-empty").addEventListener("click", () => openEditor("Neue Lektion", null, "", []));
+
+async function editLesson(lesson) {
+  const words = await api(`/api/lessons/${lesson.id}/words`);
+  openEditor("Lektion bearbeiten", lesson.id, lesson.name, words);
+}
+
+$("#ed-add").addEventListener("click", () => {
+  const tr = editorRow("", "");
+  $("#ed-table tbody").append(tr);
+  tr.querySelector("input").focus();
+});
+
+$("#ed-cancel").addEventListener("click", closeEditor);
+
+$("#ed-save").addEventListener("click", async () => {
+  const n = $$("#ed-table input.misspelled").length;
+  if (n && !confirm(`${n} Feld(er) enthalten unbekannte Wörter. Trotzdem speichern?`)) return;
+  try {
+    const r = await api("/api/lessons", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ id: editor.id, name: $("#ed-name").value, words: rowWords([...$("#ed-table tbody").children]) }),
+    });
+    closeEditor();
+    msg(
+      $("#file-msg"),
+      r.created
+        ? `„${r.name}“ gespeichert mit ${r.added} Vokabeln.`
+        : `„${r.name}“ gespeichert: ${r.added} neu/geändert, ${r.kept} unverändert, ${r.removed} entfernt.`,
+      "ok",
+    );
     loadLessons();
   } catch (err) {
-    msg(out, err.message, "error");
+    msg($("#ed-msg"), err.message, "error");
   }
 });
 
@@ -348,6 +497,7 @@ async function loadStats() {
 // --- start ----------------------------------------------------------------
 
 (async () => {
+  state.config = await api("/api/config");
   await loadLearners();
   await refreshLessons();
 })();

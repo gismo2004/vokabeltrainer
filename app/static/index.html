@@ -25,15 +25,16 @@
     <!-- Üben -->
     <section id="view-practice">
       <div id="setup" class="card">
-        <h2>Was möchtest du üben?</h2>
-        <div id="lesson-picker" class="picker"></div>
+        <h2><span class="step">1</span> Welche Lektion?</h2>
+        <div id="lesson-picker" class="tiles"></div>
+        <h2><span class="step">2</span> In welche Richtung?</h2>
         <div class="modes">
-          <label><input type="radio" name="mode" value="de_en"> Deutsch → Englisch</label>
-          <label><input type="radio" name="mode" value="en_de"> Englisch → Deutsch</label>
-          <label><input type="radio" name="mode" value="random" checked> Zufällig</label>
+          <label class="mode"><input type="radio" name="mode" value="de_en"><span>🇩🇪 → 🇬🇧<small>Deutsch nach Englisch</small></span></label>
+          <label class="mode"><input type="radio" name="mode" value="en_de"><span>🇬🇧 → 🇩🇪<small>Englisch nach Deutsch</small></span></label>
+          <label class="mode"><input type="radio" name="mode" value="random" checked><span>🔀<small>Gemischt</small></span></label>
         </div>
         <label class="option"><input type="checkbox" id="autoplay" checked> Englisches Wort automatisch vorlesen</label>
-        <button id="start" class="primary">Los geht's</button>
+        <button id="start" class="primary big">Los geht's ▶</button>
         <p id="setup-msg" class="msg"></p>
       </div>
 
@@ -69,33 +70,50 @@
 
     <!-- Lektionen -->
     <section id="view-lessons" class="hidden">
-      <div class="card">
-        <h2>Vokabelliste hochladen</h2>
-        <form id="upload-form">
-          <label>CSV-Datei <input type="file" id="file" accept=".csv,.txt,text/csv" required></label>
-          <label>Name der Lektion <input id="lesson-name" placeholder="z. B. Unit 3 – At school"></label>
-          <fieldset>
-            <legend>Spalten (falls die Datei keine Überschrift hat)</legend>
-            <label><input type="radio" name="order" value="en_de" checked> Englisch ; Deutsch</label>
-            <label><input type="radio" name="order" value="de_en"> Deutsch ; Englisch</label>
-          </fieldset>
-          <button class="primary">Hochladen</button>
-          <p id="upload-msg" class="msg"></p>
-        </form>
+      <div class="card" id="new-card">
+        <h2>Neue Lektion</h2>
+        <p class="hint">Excel-Datei (.xlsx) oder CSV mit zwei Spalten: Englisch und Deutsch. Vor dem Speichern
+          kannst du alles prüfen und korrigieren.</p>
+        <div class="row-buttons">
+          <label class="button primary">📄 Datei wählen …<input type="file" id="file" accept=".xlsx,.csv,.txt" hidden></label>
+          <button id="new-empty">✏️ Selbst eintippen</button>
+        </div>
         <details class="help">
-          <summary>Wie muss die Datei aussehen?</summary>
-          <p>Zwei Spalten, getrennt durch Semikolon, Komma oder Tab, z. B. aus Excel „Speichern unter → CSV“:</p>
-          <pre>Englisch;Deutsch
-to go;gehen | fahren
-(to) look forward to;sich freuen auf
-the weather;das Wetter</pre>
+          <summary>Datei ohne Überschrift? Hilfe zum Format</summary>
+          <fieldset>
+            <legend>Spaltenreihenfolge, wenn die erste Zeile keine Überschrift „Englisch / Deutsch“ hat</legend>
+            <label><input type="radio" name="order" value="en_de" checked> Englisch | Deutsch</label>
+            <label><input type="radio" name="order" value="de_en"> Deutsch | Englisch</label>
+          </fieldset>
+          <pre>Englisch     | Deutsch
+to go        | gehen | fahren
+(to) look forward to | sich freuen auf
+the weather  | das Wetter</pre>
           <ul>
-            <li><code>|</code> oder <code> / </code> trennt mehrere richtige Antworten.</li>
+            <li><code>|</code> oder <code> / </code> innerhalb einer Zelle trennt mehrere richtige Antworten.</li>
             <li>Teile in Klammern sind optional, „to“ vor englischen Verben ebenso.</li>
-            <li>Gleicher Name wie eine vorhandene Lektion = Lektion wird aktualisiert, der Lernstand bleibt erhalten.</li>
+            <li>Alte .xls-Dateien bitte in Excel als .xlsx speichern.</li>
           </ul>
         </details>
+        <p id="file-msg" class="msg"></p>
       </div>
+
+      <div class="card hidden" id="editor">
+        <h2 id="editor-title">Lektion bearbeiten</h2>
+        <label class="name">Name der Lektion <input id="ed-name" maxlength="80" placeholder="z. B. Unit 3 – At school"></label>
+        <p id="ed-spell" class="msg"></p>
+        <table id="ed-table">
+          <thead><tr><th>🇬🇧 Englisch</th><th>🇩🇪 Deutsch</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+        <button id="ed-add" class="small-btn">＋ Zeile</button>
+        <div class="actions">
+          <button id="ed-save" class="primary">Speichern</button>
+          <button id="ed-cancel">Abbrechen</button>
+        </div>
+        <p id="ed-msg" class="msg"></p>
+      </div>
+
       <div class="card">
         <h2>Lektionen</h2>
         <ul id="lesson-list" class="list"></ul>

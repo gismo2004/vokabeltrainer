@@ -1,13 +1,14 @@
-"""Read vocabulary lists from CSV files (Excel exports included)."""
+"""Read vocabulary lists from Excel (.xlsx) and CSV files."""
 
 import csv
 import io
+import zipfile
 
 EN_NAMES = {"en", "eng", "englisch", "english"}
 DE_NAMES = {"de", "ger", "deu", "deutsch", "german"}
 
 
-class CsvError(ValueError):
+class WordListError(ValueError):
     pass
 
 
@@ -30,19 +31,44 @@ def _delimiter(text: str) -> str:
     return max(counts, key=lambda d: counts[d]) if any(counts.values()) else ";"
 
 
-def parse(data: bytes, order: str = "en_de") -> tuple[list[tuple[str, str]], int]:
+def _xlsx_rows(data: bytes) -> list[list[str]]:
+    from openpyxl import load_workbook
+
+    try:
+        wb = load_workbook(io.BytesIO(data), read_only=True, data_only=True)
+    except (zipfile.BadZipFile, KeyError, ValueError) as e:
+        raise WordListError("Die Excel-Datei lässt sich nicht lesen.") from e
+    ws = wb.worksheets[0]
+    rows = []
+    for row in ws.iter_rows(values_only=True):
+        rows.append(["" if v is None else str(v) for v in row])
+    wb.close()
+    return rows
+
+
+def _csv_rows(data: bytes) -> list[list[str]]:
+    text = decode(data)
+    return list(csv.reader(io.StringIO(text), delimiter=_delimiter(text)))
+
+
+def parse(data: bytes, filename: str = "", order: str = "en_de") -> tuple[list[tuple[str, str]], int]:
     """Return ([(english, german), ...], skipped_rows).
 
-    A header row naming the columns (Englisch/Deutsch, English/German, en/de)
-    decides the order; without one, `order` does ("en_de" or "de_en").
+    Excel files are read from their first sheet. A header row naming the
+    columns (Englisch/Deutsch, English/German, en/de) decides the order;
+    without one, `order` does ("en_de" or "de_en").
     """
-    text = decode(data)
-    if not text.strip():
-        raise CsvError("Die Datei ist leer.")
-    rows = [r for r in csv.reader(io.StringIO(text), delimiter=_delimiter(text))]
+    if filename.lower().endswith(".xls"):
+        raise WordListError(
+            "Alte .xls-Dateien gehen nicht. Bitte in Excel als .xlsx (Excel-Arbeitsmappe) speichern."
+        )
+    if data[:4] == b"PK\x03\x04":
+        rows = _xlsx_rows(data)
+    else:
+        rows = _csv_rows(data)
     rows = [[c.strip() for c in r] for r in rows if any(c.strip() for c in r)]
     if not rows:
-        raise CsvError("Die Datei enthält keine Zeilen.")
+        raise WordListError("Die Datei ist leer.")
 
     en_col, de_col = (0, 1) if order == "en_de" else (1, 0)
     header = [c.lower() for c in rows[0]]
@@ -64,7 +90,7 @@ def parse(data: bytes, order: str = "en_de") -> tuple[list[tuple[str, str]], int
         seen.add(pair)
         words.append(pair)
     if not words:
-        raise CsvError(
+        raise WordListError(
             "Keine Vokabeln gefunden. Erwartet werden zwei Spalten: Englisch und Deutsch."
         )
     return words, skipped

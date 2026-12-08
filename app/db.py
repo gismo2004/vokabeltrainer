@@ -67,28 +67,37 @@ class Database:
         rows = self.query(sql, args)
         return rows[0] if rows else None
 
-    def import_lesson(self, name: str, words: list[tuple[str, str]]) -> dict:
-        """Create a lesson, or update one with the same name.
+    def save_lesson(self, lesson_id: int | None, name: str, words: list[tuple[str, str]]) -> dict:
+        """Create a lesson (lesson_id None) or replace the words of one.
 
-        On update, words that stay (same English and German) keep their id and
-        so their learning progress; new ones are added, missing ones removed.
+        Words that stay (same English and German) keep their id and so their
+        learning progress; new ones are added, missing ones removed. Raises
+        LookupError for an unknown id, ValueError for a name already taken.
         """
         with self.tx() as c:
-            row = c.execute("SELECT id FROM lessons WHERE name = ?", (name,)).fetchone()
-            if row is None:
+            clash = c.execute(
+                "SELECT id FROM lessons WHERE name = ? AND id IS NOT ?", (name, lesson_id)
+            ).fetchone()
+            if clash:
+                raise ValueError(name)
+            if lesson_id is None:
                 lesson_id = c.execute("INSERT INTO lessons(name) VALUES (?)", (name,)).lastrowid
                 existing = {}
+                created = True
             else:
-                lesson_id = row["id"]
+                if c.execute("SELECT 1 FROM lessons WHERE id = ?", (lesson_id,)).fetchone() is None:
+                    raise LookupError(lesson_id)
+                c.execute("UPDATE lessons SET name = ? WHERE id = ?", (name, lesson_id))
                 existing = {
                     (r["en"], r["de"]): r["id"]
                     for r in c.execute("SELECT id, en, de FROM words WHERE lesson_id = ?", (lesson_id,))
                 }
+                created = False
             kept = set()
             added = 0
             for pos, (en, de) in enumerate(words):
                 wid = existing.get((en, de))
-                if wid is None:
+                if wid is None or wid in kept:
                     c.execute(
                         "INSERT INTO words(lesson_id, en, de, position) VALUES (?, ?, ?, ?)",
                         (lesson_id, en, de, pos),
@@ -101,7 +110,7 @@ class Database:
             c.executemany("DELETE FROM words WHERE id = ?", [(w,) for w in removed])
         return {
             "lesson_id": lesson_id,
-            "updated": row is not None,
+            "created": created,
             "added": added,
             "kept": len(kept),
             "removed": len(removed),

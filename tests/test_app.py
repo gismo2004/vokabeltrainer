@@ -1,10 +1,10 @@
 import importlib
-import os
+import io
 
 import pytest
 from fastapi.testclient import TestClient
 
-from app import checking, csvimport
+from app import checking, spelling, wordlist
 
 
 # --- checking -------------------------------------------------------------
@@ -13,9 +13,13 @@ from app import checking, csvimport
 @pytest.mark.parametrize(
     "answer, field, lang, expected",
     [
+        ("der hund", "der Hund", "de", "almost"),
+        ("Der Hund", "der Hund", "de", "almost"),
+        ("I", "I", "en", "correct"),
+        ("monday", "Monday", "en", "almost"),
         ("gehen", "gehen | fahren", "de", "correct"),
         ("fahren", "gehen | fahren", "de", "correct"),
-        ("Fahren ", "gehen / fahren", "de", "correct"),
+        ("Fahren ", "gehen / fahren", "de", "almost"),
         ("go", "to go", "en", "correct"),
         ("to go", "to go", "en", "correct"),
         ("look forward to", "(to) look forward to", "en", "correct"),
@@ -32,7 +36,13 @@ from app import checking, csvimport
     ],
 )
 def test_check(answer, field, lang, expected):
-    assert checking.check(answer, field, lang) == expected
+    assert checking.check(answer, field, lang)[0] == expected
+
+
+def test_check_hints():
+    assert checking.check("der hund", "der Hund", "de") == ("almost", "case")
+    assert checking.check("der Hunf", "der Hund", "de") == ("almost", "typo")
+    assert checking.check("der Hund", "der Hund", "de") == ("correct", "")
 
 
 def test_speech_text():
@@ -44,27 +54,64 @@ def test_speech_text():
 
 def test_csv_header_any_order():
     data = "Deutsch;Englisch\ngehen;to go\nder Hund;the dog\n".encode()
-    words, skipped = csvimport.parse(data, "en_de")
+    words, skipped = wordlist.parse(data, "x.csv", "en_de")
     assert words == [("to go", "gehen"), ("the dog", "der Hund")]
     assert skipped == 0
 
 
 def test_csv_no_header_cp1252_and_skips():
     data = "the bridge;die Brücke\n;leer\nthe bridge;die Brücke\nstreet;Straße\n".encode("cp1252")
-    words, skipped = csvimport.parse(data, "en_de")
+    words, skipped = wordlist.parse(data, "x.csv", "en_de")
     assert words == [("the bridge", "die Brücke"), ("street", "Straße")]
     assert skipped == 2
 
 
 def test_csv_de_en_order_comma_quoted():
     data = b'Hund,dog\n"laufen, rennen",to run\n'
-    words, _ = csvimport.parse(data, "de_en")
+    words, _ = wordlist.parse(data, "x.csv", "de_en")
     assert words == [("dog", "Hund"), ("to run", "laufen, rennen")]
 
 
 def test_csv_empty():
-    with pytest.raises(csvimport.CsvError):
-        csvimport.parse(b"  \n", "en_de")
+    with pytest.raises(wordlist.WordListError):
+        wordlist.parse(b"  \n", "x.csv", "en_de")
+    with pytest.raises(wordlist.WordListError):
+        wordlist.parse(b"\xd0\xcf\x11\xe0", "alt.xls", "en_de")
+
+
+def _xlsx(rows):
+    from openpyxl import Workbook
+
+    wb = Workbook()
+    for r in rows:
+        wb.active.append(r)
+    buf = io.BytesIO()
+    wb.save(buf)
+    return buf.getvalue()
+
+
+def test_xlsx():
+    data = _xlsx([["Deutsch", "Englisch"], ["Hund", "dog"], [None, None], ["Jahr", 2026], ["Katze", "cat"]])
+    words, skipped = wordlist.parse(data, "unit.xlsx", "en_de")
+    assert words == [("dog", "Hund"), ("2026", "Jahr"), ("cat", "Katze")]
+    assert skipped == 0
+
+
+needs_dicts = pytest.mark.skipif(
+    not (spelling._dicts.get("de") and spelling._dicts.get("en")), reason="hunspell dictionaries missing"
+)
+
+
+@needs_dicts
+def test_spelling():
+    assert spelling.check_field("the squirrel | grey / gray", "en") == []
+    assert spelling.check_field("to look after sb/sth", "en") == []
+    bad = spelling.check_field("the squirel", "en")
+    assert bad[0]["word"] == "squirel" and "squirrel" in bad[0]["suggestions"]
+    assert spelling.check_field("das Eichhörnchen | der Jänner", "de") == []
+    assert spelling.check_field("etw. (jdm) geben", "de") == []
+    bad = spelling.check_field("der hund", "de")
+    assert bad[0]["word"] == "hund" and bad[0]["suggestions"][0] == "Hund"
 
 
 # --- api ------------------------------------------------------------------
@@ -77,21 +124,24 @@ def client(tmp_path, monkeypatch):
     import app.main as main
 
     importlib.reload(main)
-    return TestClient(main.app)
+    with TestClient(main.app) as c:
+        yield c
 
 
-def upload(client, text, name="Unit 1"):
-    return client.post(
-        "/api/lessons",
+def upload(client, text, name="Unit 1", lesson_id=None):
+    read = client.post(
+        "/api/lessons/read",
         files={"file": ("unit.csv", text.encode(), "text/csv")},
-        data={"name": name, "order": "en_de"},
+        data={"order": "en_de"},
     )
+    assert read.status_code == 200, read.text
+    return client.post("/api/lessons", json={"id": lesson_id, "name": name, "words": read.json()["words"]})
 
 
 def test_flow(client):
     learner = client.post("/api/learners", json={"name": "Max"}).json()["id"]
     r = upload(client, "en;de\nto go;gehen\nthe dog;der Hund\n").json()
-    assert (r["added"], r["updated"]) == (2, False)
+    assert (r["added"], r["created"]) == (2, True)
     lesson = r["lesson_id"]
 
     nxt = client.get("/api/next", params={"learner": learner, "lessons": lesson, "mode": "de_en"}).json()
@@ -99,7 +149,7 @@ def test_flow(client):
     word = next(w for w in client.get(f"/api/lessons/{lesson}/words").json() if w["id"] == nxt["word_id"])
 
     ok = client.post("/api/answer", json={"learner": learner, "word_id": word["id"], "direction": "de_en", "answer": word["en"]}).json()
-    assert ok == {"result": "correct", "expected": word["en"], "box": 2}
+    assert ok == {"result": "correct", "hint": "", "expected": word["en"], "box": 2}
     bad = client.post("/api/answer", json={"learner": learner, "word_id": word["id"], "direction": "de_en", "answer": "xyz"}).json()
     assert (bad["result"], bad["box"]) == ("wrong", 1)
 
@@ -107,9 +157,10 @@ def test_flow(client):
     top = stats[0]
     assert (top["id"], top["correct"], top["wrong"]) == (word["id"], 1, 1)
 
-    # Re-upload under the same name keeps progress of unchanged words.
-    r2 = upload(client, "en;de\nto go;gehen\nthe cat;die Katze\n").json()
-    assert (r2["updated"], r2["added"], r2["kept"], r2["removed"]) == (True, 1, 1, 1)
+    # Saving the lesson again keeps progress of unchanged words, and may rename it.
+    r2 = upload(client, "en;de\nto go;gehen\nthe cat;die Katze\n", name="Unit 1b", lesson_id=lesson).json()
+    assert (r2["created"], r2["added"], r2["kept"], r2["removed"]) == (False, 1, 1, 1)
+    assert [l["name"] for l in client.get("/api/lessons").json()] == ["Unit 1b"]
     stats = client.get("/api/stats", params={"learner": learner, "lessons": lesson}).json()
     if word["en"] == "to go":
         assert next(s for s in stats if s["en"] == "to go")["wrong"] == 1
@@ -119,6 +170,20 @@ def test_flow(client):
     assert client.get(f"/api/audio/{kept}").status_code == 503
     assert client.delete(f"/api/lessons/{lesson}").json() == {"ok": True}
     assert client.get("/api/lessons").json() == []
+
+
+def test_save_rules(client):
+    assert upload(client, "a;b\n", name="X").status_code == 200
+    assert upload(client, "c;d\n", name="X").status_code == 409  # name taken
+    r = client.post("/api/lessons", json={"name": "Y", "words": [{"en": "a", "de": ""}]})
+    assert r.status_code == 400
+    r = client.post("/api/lessons", json={"id": 999, "name": "Z", "words": [{"en": "a", "de": "b"}]})
+    assert r.status_code == 404
+
+
+def test_spellcheck_endpoint(client):
+    r = client.post("/api/spellcheck", json={"words": [{"en": "the dog", "de": "der Hund"}]}).json()
+    assert r == [{"en": [], "de": []}]
 
 
 def test_next_excludes_last_word(client):
@@ -131,5 +196,6 @@ def test_next_excludes_last_word(client):
 
 
 def test_upload_errors(client):
-    assert upload(client, "nur eine spalte\n").status_code == 400
+    r = client.post("/api/lessons/read", files={"file": ("u.csv", b"nur eine spalte\n", "text/csv")})
+    assert r.status_code == 400
     assert client.get("/api/next", params={"learner": 1, "lessons": ""}).status_code == 400

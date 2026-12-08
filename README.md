@@ -2,11 +2,13 @@
 
 Kleine Web-App zum Vokabellernen Englisch ↔ Deutsch.
 
-- Vokabellisten als CSV hochladen (Excel „Speichern unter → CSV“ geht direkt)
+- Vokabellisten als Excel (.xlsx) oder CSV hochladen, vor dem Speichern mit Rechtschreibprüfung
+  (Hunspell: en_GB/en_US, de_AT/de_DE) und Editor; Lektionen später bearbeiten
 - Abfrage Deutsch → Englisch, Englisch → Deutsch oder zufällig
 - Lernkartei (5 Stufen): falsche Wörter kommen öfter dran
 - Toleranz: mehrere richtige Antworten (`|` oder ` / `), optionale Teile in Klammern,
-  „to“ vor englischen Verben optional, kleine Tippfehler zählen als „fast richtig“
+  „to“ vor englischen Verben optional; kleine Tippfehler und falsche Groß-/Kleinschreibung
+  zählen als „fast richtig“
 - Englische Aussprache über [Kokoro](https://github.com/remsky/Kokoro-FastAPI) (selbst gehostet),
   einmal pro Wort erzeugt und zwischengespeichert; ohne TTS-Dienst liest der Browser vor
 - Mehrere Lernende, Statistik pro Wort
@@ -31,7 +33,7 @@ unveränderter Wörter bleibt erhalten.
 | `DATA_DIR`  | `/data`   | SQLite-Datenbank und Audio-Cache                   |
 | `TTS_URL`   | leer      | OpenAI-kompatibler Sprachdienst, z. B. Kokoro-FastAPI |
 | `TTS_VOICE` | `bf_emma` | Stimme (`bf_*` britisch, `af_*` amerikanisch)      |
-| `TTS_SPEED` | `0.9`     | Sprechtempo                                        |
+| `TTS_SPEED` | `1.0`     | Sprechtempo (langsamer erzeugt bei Kokoro Vorlaute wie „the“) |
 
 Das Image läuft als UID 568 auf Port 8080 und verträgt ein schreibgeschütztes Root-Dateisystem.
 Es gibt keine Anmeldung: nur im Heimnetz betreiben.

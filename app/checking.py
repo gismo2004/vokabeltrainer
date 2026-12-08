@@ -24,14 +24,16 @@ def speech_text(field: str) -> str:
     return ", ".join(a.replace("(", "").replace(")", "") for a in alternatives(field))
 
 
-def normalize(text: str) -> str:
+def normalize(text: str, fold_case: bool = True) -> str:
     text = unicodedata.normalize("NFC", text)
     text = text.replace("’", "'").replace("‘", "'").replace("`", "'")
-    text = _SPACES.sub(" ", text.strip().lower())
+    text = _SPACES.sub(" ", text.strip())
+    if fold_case:
+        text = text.lower()
     return _TRAILING.sub("", text).strip()
 
 
-def _variants(alt: str, lang: str) -> set[str]:
+def _variants(alt: str, lang: str, fold_case: bool = True) -> set[str]:
     """Accepted spellings of one alternative.
 
     A bracketed part is optional: "(sich) freuen" accepts "freuen" and
@@ -39,9 +41,9 @@ def _variants(alt: str, lang: str) -> set[str]:
     """
     without = _SPACES.sub(" ", _PARENS.sub("", alt)).strip()
     with_ = _SPACES.sub(" ", alt.replace("(", "").replace(")", "")).strip()
-    out = {normalize(v) for v in (alt, without, with_) if v}
+    out = {normalize(v, fold_case) for v in (alt, without, with_) if v}
     if lang == "en":
-        out |= {v[3:] for v in out if v.startswith("to ") and len(v) > 3}
+        out |= {v[3:] for v in out if v.lower().startswith("to ") and len(v) > 3}
     return {v for v in out if v}
 
 
@@ -65,17 +67,23 @@ def _tolerance(length: int) -> int:
     return 0
 
 
-def check(answer: str, expected_field: str, lang: str) -> str:
-    """Return "correct", "almost" (small typo) or "wrong"."""
+def check(answer: str, expected_field: str, lang: str) -> tuple[str, str]:
+    """Return (result, hint): result is "correct", "almost" or "wrong".
+
+    Upper and lower case count (German nouns!), but a case slip is only
+    "almost", like a small typo; hint then says which of the two it was.
+    """
+    alts = alternatives(expected_field)
+    exact = set().union(*(_variants(a, lang, fold_case=False) for a in alts))
+    folded = set().union(*(_variants(a, lang) for a in alts))
+    if normalize(answer, fold_case=False) in exact:
+        return "correct", ""
     given = normalize(answer)
     if not given:
-        return "wrong"
-    variants = set()
-    for alt in alternatives(expected_field):
-        variants |= _variants(alt, lang)
-    if given in variants:
-        return "correct"
-    for v in variants:
+        return "wrong", ""
+    if given in folded:
+        return "almost", "case"
+    for v in folded:
         if levenshtein(given, v) <= _tolerance(len(v)):
-            return "almost"
-    return "wrong"
+            return "almost", "typo"
+    return "wrong", ""
