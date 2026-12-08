@@ -10,7 +10,7 @@ Kleine Web-App zum Vokabellernen Englisch ↔ Deutsch.
   „to“ vor englischen Verben optional; kleine Tippfehler und falsche Groß-/Kleinschreibung
   zählen als „fast richtig“
 - Englische Aussprache über [Kokoro](https://github.com/remsky/Kokoro-FastAPI) (selbst gehostet),
-  einmal pro Wort erzeugt und zwischengespeichert; ohne TTS-Dienst liest der Browser vor
+  einmal pro Wort erzeugt (im Trägersatz gesprochen und herausgeschnitten) und zwischengespeichert; ohne TTS-Dienst liest der Browser vor
 - Mehrere Lernende, Statistik pro Wort
 
 ## CSV-Format
@@ -32,7 +32,7 @@ unveränderter Wörter bleibt erhalten.
 | ----------- | --------- | -------------------------------------------------- |
 | `DATA_DIR`  | `/data`   | SQLite-Datenbank und Audio-Cache                   |
 | `TTS_URL`   | leer      | OpenAI-kompatibler Sprachdienst, z. B. Kokoro-FastAPI |
-| `TTS_VOICE` | `bf_emma` | Stimme (`bf_*` britisch, `af_*` amerikanisch)      |
+| `TTS_VOICE` | `af_heart` | Stimme; die britischen (`bf_*`) sprechen Einzelwörter deutlich schlechter |
 | `TTS_SPEED` | `1.0`     | Sprechtempo (langsamer erzeugt bei Kokoro Vorlaute wie „the“) |
 
 Das Image läuft als UID 568 auf Port 8080 und verträgt ein schreibgeschütztes Root-Dateisystem.

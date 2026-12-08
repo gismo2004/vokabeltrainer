@@ -18,7 +18,8 @@ ALLOWED = {
     "en": {"sb", "sth", "sb's", "smb", "smth", "e.g", "etc", "pl", "adj", "adv"},
     "de": {"jdn", "jdm", "jds", "jd", "etw", "usw", "z.b", "o.ä", "pl", "sg"},
 }
-_WORD = re.compile(r"[^\W\d_]+(?:['’.-][^\W\d_]+)*", re.UNICODE)
+# Tokens as typed, digits included, so "grau2" is checked as "grau2" and not as "grau".
+_TOKEN = re.compile(r"[\w'’.-]+", re.UNICODE)
 
 _dicts: dict[str, list] = {}
 try:
@@ -59,11 +60,14 @@ def check_field(field: str, lang: str) -> list[dict]:
         return []
     issues, seen = [], set()
     for alt in alternatives(field):
-        for m in _WORD.finditer(alt):
-            word = m.group().replace("’", "'")
-            if word in seen:
+        for m in _TOKEN.finditer(alt.replace("(", " ").replace(")", " ")):
+            word = m.group().replace("’", "'").strip(".-'_")
+            if not word or word in seen or word.isdigit():
                 continue
             seen.add(word)
-            if not _known(word, lang):
+            if any(ch.isdigit() or ch == "_" for ch in word):
+                letters = "".join(ch for ch in word if ch.isalpha())
+                issues.append({"word": word, "suggestions": [letters] if letters and _known(letters, lang) else []})
+            elif not _known(word, lang):
                 issues.append({"word": word, "suggestions": _suggest(word, lang)})
     return issues

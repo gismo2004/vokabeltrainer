@@ -475,6 +475,14 @@ $("#ed-add").addEventListener("click", () => {
 $("#ed-cancel").addEventListener("click", closeEditor);
 
 $("#ed-save").addEventListener("click", async () => {
+  // Check the latest edits first: a click on Speichern right after typing
+  // would otherwise win against the check started when the field lost focus.
+  $("#ed-save").disabled = true;
+  try {
+    await spellcheckAll();
+  } finally {
+    $("#ed-save").disabled = false;
+  }
   // Unknown words never block saving: they only ask once.
   const n = $$("#ed-table input.misspelled").length;
   if (n && !confirm(`${n} Feld(er) enthalten Wörter, die das Wörterbuch nicht kennt. Trotzdem speichern?`)) return;
@@ -507,21 +515,29 @@ async function loadStats() {
   const ids = selectedLessons("#stats-picker");
   const body = $("#stats-table tbody");
   if (!state.learner || !ids.length) {
-    return body.replaceChildren(el("tr", {}, el("td", { colspan: 7 }, "Lektion(en) auswählen.")));
+    return body.replaceChildren(el("tr", {}, el("td", { colspan: 3 }, "Lektion(en) auswählen.")));
   }
   const rows = await api(`/api/stats?learner=${state.learner}&lessons=${ids.join(",")}`);
+  // Three narrow columns so everything fits on a phone without scrolling.
   body.replaceChildren(
     ...rows.map((r) =>
       el(
         "tr",
-        { class: r.wrong ? "has-wrong" : "" },
-        el("td", {}, r.en),
-        el("td", {}, r.de),
-        el("td", { class: "stars" }, stars(r.box_de_en)),
-        el("td", { class: "stars" }, stars(r.box_en_de)),
-        el("td", {}, r.correct),
-        el("td", {}, r.almost),
-        el("td", {}, r.wrong),
+        {},
+        el("td", {}, el("div", { class: "w-en" }, r.en), el("div", { class: "w-de" }, r.de)),
+        el(
+          "td",
+          { class: "stars" },
+          el("div", { title: "Deutsch → Englisch" }, el("small", {}, "DE→EN "), stars(r.box_de_en)),
+          el("div", { title: "Englisch → Deutsch" }, el("small", {}, "EN→DE "), stars(r.box_en_de)),
+        ),
+        el(
+          "td",
+          { class: "counts" },
+          el("span", { class: "c-ok", title: "richtig" }, `✅ ${r.correct}`),
+          el("span", { class: "c-almost", title: "fast richtig" }, `🟡 ${r.almost}`),
+          el("span", { class: r.wrong ? "c-bad has" : "c-bad", title: "falsch" }, `❌ ${r.wrong}`),
+        ),
       ),
     ),
   );

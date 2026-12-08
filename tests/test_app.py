@@ -112,6 +112,9 @@ def test_spelling():
     assert spelling.check_field("etw. (jdm) geben", "de") == []
     bad = spelling.check_field("der hund", "de")
     assert bad[0]["word"] == "hund" and bad[0]["suggestions"][0] == "Hund"
+    assert spelling.check_field("grau2", "de") == [{"word": "grau2", "suggestions": ["grau"]}]
+    assert spelling.check_field("im Jahr 2026", "de") == []
+    assert spelling.check_field("asdfgh", "de")[0]["word"] == "asdfgh"
 
 
 # --- api ------------------------------------------------------------------
@@ -199,3 +202,30 @@ def test_upload_errors(client):
     r = client.post("/api/lessons/read", files={"file": ("u.csv", b"nur eine spalte\n", "text/csv")})
     assert r.status_code == 400
     assert client.get("/api/next", params={"learner": 1, "lessons": ""}).status_code == 400
+
+
+def test_cut_word():
+    import array
+    import wave
+
+    from app.tts import cut_word
+
+    rate = 1000
+    buf = io.BytesIO()
+    with wave.open(buf, "wb") as w:
+        w.setnchannels(1)
+        w.setsampwidth(2)
+        w.setframerate(rate)
+        w.writeframes(array.array("h", [1000] * 3000).tobytes())
+    ts = [
+        {"word": "The", "start_time": 0.0, "end_time": 0.2},
+        {"word": "is", "start_time": 0.5, "end_time": 0.7},
+        {"word": ":", "start_time": 0.7, "end_time": 0.8},
+        {"word": "purple", "start_time": 1.0, "end_time": 2.0},
+        {"word": ".", "start_time": 2.0, "end_time": 2.2},
+    ]
+    with wave.open(io.BytesIO(cut_word(buf.getvalue(), ts))) as w:
+        frames = array.array("h", w.readframes(w.getnframes()))
+    # 0.95 s .. 2.15 s, faded at both ends
+    assert len(frames) == 1200
+    assert frames[0] == 0 and frames[600] == 1000 and frames[-1] < 100

@@ -26,7 +26,7 @@ DIRECTIONS = ("de_en", "en_de")
 db = Database(DATA_DIR / "vokabeln.db")
 speech = Speech(
     url=os.environ.get("TTS_URL", ""),
-    voice=os.environ.get("TTS_VOICE", "bf_emma"),
+    voice=os.environ.get("TTS_VOICE", "af_heart"),
     speed=float(os.environ.get("TTS_SPEED", "1.0")),
     cache_dir=DATA_DIR / "audio",
 )
@@ -313,7 +313,7 @@ def audio(word_id: int):
         raise HTTPException(503, "Sprachausgabe nicht verfügbar.")
     # Safe to cache: a word id never changes its text, and the URL carries
     # ?v=<voice/speed version> from /api/config.
-    return FileResponse(path, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
+    return FileResponse(path, media_type="audio/wav", headers={"Cache-Control": "public, max-age=86400"})
 
 
 app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="static")

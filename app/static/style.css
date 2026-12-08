@@ -161,15 +161,13 @@ table { width: 100%; border-collapse: collapse; }
 th, td { text-align: left; padding: 0.4rem; border-bottom: 1px solid var(--border); }
 th { color: var(--muted); font-weight: 600; }
 td.stars { color: var(--almost); white-space: nowrap; letter-spacing: 1px; }
-tr.has-wrong td:last-child { color: var(--bad); font-weight: 700; }
 
 @media (max-width: 560px) {
-  #stats-table th:nth-child(n+5), #stats-table td:nth-child(n+5) { display: none; }
   nav { order: 3; flex-basis: 100%; }
   main { padding: 0.6rem; }
   .card { padding: 0.9rem; }
   #stats-table { font-size: 0.9rem; }
-  td.stars { font-size: 0.75rem; letter-spacing: 0; }
+  td.stars { font-size: 0.8rem; letter-spacing: 0; }
 }
 
 /* start page: numbered steps, lesson tiles, direction cards */
@@ -246,3 +244,13 @@ button.suggestion { padding: 0.05rem 0.5rem; margin: 0.1rem 0.2rem; font-size: 0
 #theme { padding: 0.45rem 0.6rem; }
 .issues button.accept { padding: 0.05rem 0.5rem; margin: 0.1rem 0.2rem; font-size: 0.85rem; color: var(--ok); }
 #ed-table input.accepted { border: 2px dashed var(--ok) !important; }
+
+/* statistics: word | stars per direction | answer counts */
+#stats-table td { vertical-align: top; }
+.w-en { font-weight: 600; }
+.w-de { color: var(--muted); }
+#stats-table td.stars div { white-space: nowrap; }
+#stats-table td.stars small { color: var(--muted); letter-spacing: 0; font-size: 0.7rem; }
+.counts { white-space: nowrap; }
+.counts span { display: block; font-size: 0.9rem; }
+.counts .c-bad.has { color: var(--bad); font-weight: 700; }
