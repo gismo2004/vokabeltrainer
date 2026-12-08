@@ -255,7 +255,10 @@ button.suggestion { padding: 0.05rem 0.5rem; margin: 0.1rem 0.2rem; font-size: 0
 #stats-table td.stars small { color: var(--muted); letter-spacing: 0; font-size: 0.7rem; }
 
 /* round: length choice, progress, summary, history */
-.counts-pick { grid-template-columns: 2fr 1fr 1fr; }
+/* Three equal tiles; each tile's content fills its full height. */
+.counts-pick { grid-template-columns: repeat(3, 1fr); align-items: stretch; }
+.counts-pick .mode { display: grid; }
+.counts-pick .mode > span { align-content: center; justify-items: center; min-height: 6.2rem; }
 .stepper { display: flex; align-items: center; justify-content: center; gap: 0.4rem; }
 .stepper button { width: 2.4rem; height: 2.4rem; padding: 0; font-size: 1.3rem; border-radius: 50%; }
 .stepper input {

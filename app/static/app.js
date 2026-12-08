@@ -184,7 +184,7 @@ function updateAllLabel() {
   const hint = !n
     ? "jedes Wort einmal"
     : mode() === "random"
-      ? `${n} Wörter, je einmal hin und zurück (${2 * n} Fragen)`
+      ? `${n} Wörter × 2 = ${2 * n} Fragen`
       : `${n} Wörter, jedes einmal`;
   $("#count-all").replaceChildren("Alle", el("small", {}, hint));
 }
