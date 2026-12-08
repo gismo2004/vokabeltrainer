@@ -1,0 +1,124 @@
+<!DOCTYPE html>
+<html lang="de">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Vokabeltrainer</title>
+  <link rel="stylesheet" href="style.css">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'><text y='.9em' font-size='90'>📚</text></svg>">
+</head>
+<body>
+  <header>
+    <h1>📚 Vokabeltrainer</h1>
+    <nav>
+      <button data-view="practice" class="active">Üben</button>
+      <button data-view="lessons">Lektionen</button>
+      <button data-view="stats">Statistik</button>
+    </nav>
+    <div class="learner">
+      <select id="learner" aria-label="Wer lernt?"></select>
+      <button id="add-learner" title="Neue Person anlegen">＋</button>
+    </div>
+  </header>
+
+  <main>
+    <!-- Üben -->
+    <section id="view-practice">
+      <div id="setup" class="card">
+        <h2>Was möchtest du üben?</h2>
+        <div id="lesson-picker" class="picker"></div>
+        <div class="modes">
+          <label><input type="radio" name="mode" value="de_en"> Deutsch → Englisch</label>
+          <label><input type="radio" name="mode" value="en_de"> Englisch → Deutsch</label>
+          <label><input type="radio" name="mode" value="random" checked> Zufällig</label>
+        </div>
+        <label class="option"><input type="checkbox" id="autoplay" checked> Englisches Wort automatisch vorlesen</label>
+        <button id="start" class="primary">Los geht's</button>
+        <p id="setup-msg" class="msg"></p>
+      </div>
+
+      <div id="quiz" class="card hidden">
+        <div class="score">
+          <span>✅ <b id="s-correct">0</b></span>
+          <span>🟡 <b id="s-almost">0</b></span>
+          <span>❌ <b id="s-wrong">0</b></span>
+          <span class="boxes" id="box" title="Lernstufe dieser Vokabel (1–5)"></span>
+        </div>
+        <form id="answer-form" autocomplete="off">
+          <div class="field" id="field-en">
+            <label for="in-en">🇬🇧 Englisch</label>
+            <div class="row">
+              <input id="in-en" lang="en" spellcheck="false" autocapitalize="off" autocorrect="off">
+              <button type="button" class="speak" id="speak" title="Vorlesen">🔊</button>
+            </div>
+          </div>
+          <div class="field" id="field-de">
+            <label for="in-de">🇩🇪 Deutsch</label>
+            <div class="row">
+              <input id="in-de" lang="de" spellcheck="false" autocapitalize="off" autocorrect="off">
+            </div>
+          </div>
+          <div id="feedback" class="feedback hidden"></div>
+          <div class="actions">
+            <button type="submit" id="check" class="primary">Prüfen</button>
+            <button type="button" id="stop">Beenden</button>
+          </div>
+        </form>
+      </div>
+    </section>
+
+    <!-- Lektionen -->
+    <section id="view-lessons" class="hidden">
+      <div class="card">
+        <h2>Vokabelliste hochladen</h2>
+        <form id="upload-form">
+          <label>CSV-Datei <input type="file" id="file" accept=".csv,.txt,text/csv" required></label>
+          <label>Name der Lektion <input id="lesson-name" placeholder="z. B. Unit 3 – At school"></label>
+          <fieldset>
+            <legend>Spalten (falls die Datei keine Überschrift hat)</legend>
+            <label><input type="radio" name="order" value="en_de" checked> Englisch ; Deutsch</label>
+            <label><input type="radio" name="order" value="de_en"> Deutsch ; Englisch</label>
+          </fieldset>
+          <button class="primary">Hochladen</button>
+          <p id="upload-msg" class="msg"></p>
+        </form>
+        <details class="help">
+          <summary>Wie muss die Datei aussehen?</summary>
+          <p>Zwei Spalten, getrennt durch Semikolon, Komma oder Tab, z. B. aus Excel „Speichern unter → CSV“:</p>
+          <pre>Englisch;Deutsch
+to go;gehen | fahren
+(to) look forward to;sich freuen auf
+the weather;das Wetter</pre>
+          <ul>
+            <li><code>|</code> oder <code> / </code> trennt mehrere richtige Antworten.</li>
+            <li>Teile in Klammern sind optional, „to“ vor englischen Verben ebenso.</li>
+            <li>Gleicher Name wie eine vorhandene Lektion = Lektion wird aktualisiert, der Lernstand bleibt erhalten.</li>
+          </ul>
+        </details>
+      </div>
+      <div class="card">
+        <h2>Lektionen</h2>
+        <ul id="lesson-list" class="list"></ul>
+      </div>
+      <div id="word-card" class="card hidden">
+        <h2 id="word-title"></h2>
+        <table id="word-table"><tbody></tbody></table>
+      </div>
+    </section>
+
+    <!-- Statistik -->
+    <section id="view-stats" class="hidden">
+      <div class="card">
+        <h2>Statistik</h2>
+        <div id="stats-picker" class="picker"></div>
+        <table id="stats-table">
+          <thead><tr><th>Englisch</th><th>Deutsch</th><th title="Deutsch → Englisch">DE→EN</th><th title="Englisch → Deutsch">EN→DE</th><th>✅</th><th>🟡</th><th>❌</th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </section>
+  </main>
+
+  <script src="app.js"></script>
+</body>
+</html>

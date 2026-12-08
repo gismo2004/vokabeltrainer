@@ -1,0 +1,240 @@
+"""Vokabeltrainer: web API and static frontend."""
+
+import logging
+import os
+import random
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+from pydantic import BaseModel, Field
+
+from . import checking, csvimport
+from .db import Database
+from .tts import Speech
+
+logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+
+DATA_DIR = Path(os.environ.get("DATA_DIR", "./data"))
+MAX_UPLOAD = 2 * 1024 * 1024
+# Leitner boxes 1-5: a word in box 1 comes up 16x as often as one in box 5.
+BOX_WEIGHT = {1: 16, 2: 8, 3: 4, 4: 2, 5: 1}
+DIRECTIONS = ("de_en", "en_de")
+
+db = Database(DATA_DIR / "vokabeln.db")
+speech = Speech(
+    url=os.environ.get("TTS_URL", ""),
+    voice=os.environ.get("TTS_VOICE", "bf_emma"),
+    speed=float(os.environ.get("TTS_SPEED", "0.9")),
+    cache_dir=DATA_DIR / "audio",
+)
+
+app = FastAPI(title="Vokabeltrainer", docs_url=None, redoc_url=None)
+
+
+@app.get("/healthz")
+def healthz():
+    db.one("SELECT 1")
+    return {"ok": True}
+
+
+@app.get("/api/config")
+def config():
+    return {"tts": speech.enabled}
+
+
+# --- learners -------------------------------------------------------------
+
+
+class LearnerIn(BaseModel):
+    name: str = Field(min_length=1, max_length=40)
+
+
+@app.get("/api/learners")
+def learners():
+    return [dict(r) for r in db.query("SELECT id, name FROM learners ORDER BY name")]
+
+
+@app.post("/api/learners")
+def add_learner(body: LearnerIn):
+    name = body.name.strip()
+    if not name:
+        raise HTTPException(400, "Name fehlt.")
+    with db.tx() as c:
+        row = c.execute("SELECT id FROM learners WHERE name = ?", (name,)).fetchone()
+        lid = row["id"] if row else c.execute("INSERT INTO learners(name) VALUES (?)", (name,)).lastrowid
+    return {"id": lid, "name": name}
+
+
+# --- lessons --------------------------------------------------------------
+
+
+@app.get("/api/lessons")
+def lessons():
+    rows = db.query(
+        """SELECT l.id, l.name, l.created_at, COUNT(w.id) AS words
+           FROM lessons l LEFT JOIN words w ON w.lesson_id = l.id
+           GROUP BY l.id ORDER BY l.created_at DESC, l.id DESC"""
+    )
+    return [dict(r) for r in rows]
+
+
+@app.post("/api/lessons")
+async def upload_lesson(
+    file: UploadFile = File(...),
+    name: str = Form(""),
+    order: str = Form("en_de"),
+):
+    data = await file.read(MAX_UPLOAD + 1)
+    if len(data) > MAX_UPLOAD:
+        raise HTTPException(413, "Die Datei ist zu groß (max. 2 MB).")
+    if order not in DIRECTIONS:
+        raise HTTPException(400, "Unbekannte Spaltenreihenfolge.")
+    try:
+        words, skipped = csvimport.parse(data, order)
+    except csvimport.CsvError as e:
+        raise HTTPException(400, str(e)) from e
+    name = name.strip() or Path(file.filename or "Lektion").stem
+    result = db.import_lesson(name[:80], words)
+    speech.prefetch([checking.speech_text(en) for en, _ in words])
+    return {**result, "name": name, "skipped": skipped}
+
+
+@app.delete("/api/lessons/{lesson_id}")
+def delete_lesson(lesson_id: int):
+    with db.tx() as c:
+        c.execute("DELETE FROM lessons WHERE id = ?", (lesson_id,))
+    return {"ok": True}
+
+
+@app.get("/api/lessons/{lesson_id}/words")
+def lesson_words(lesson_id: int):
+    rows = db.query("SELECT id, en, de FROM words WHERE lesson_id = ? ORDER BY position", (lesson_id,))
+    return [{"id": r["id"], "en": checking.display(r["en"]), "de": checking.display(r["de"])} for r in rows]
+
+
+# --- practice -------------------------------------------------------------
+
+
+def _lesson_ids(lessons_param: str) -> list[int]:
+    try:
+        ids = [int(x) for x in lessons_param.split(",") if x.strip()]
+    except ValueError as e:
+        raise HTTPException(400, "Ungültige Lektionen.") from e
+    if not ids:
+        raise HTTPException(400, "Bitte mindestens eine Lektion wählen.")
+    return ids
+
+
+@app.get("/api/next")
+def next_word(learner: int, lessons: str, mode: str = "random", exclude: int | None = None):
+    if mode not in (*DIRECTIONS, "random"):
+        raise HTTPException(400, "Unbekannter Modus.")
+    ids = _lesson_ids(lessons)
+    marks = ",".join("?" * len(ids))
+    words = db.query(f"SELECT id, en, de FROM words WHERE lesson_id IN ({marks})", ids)
+    if not words:
+        raise HTTPException(404, "Die gewählten Lektionen enthalten keine Vokabeln.")
+    boxes = {
+        (r["word_id"], r["direction"]): r["box"]
+        for r in db.query(
+            f"""SELECT p.word_id, p.direction, p.box FROM progress p
+                JOIN words w ON w.id = p.word_id
+                WHERE p.learner_id = ? AND w.lesson_id IN ({marks})""",
+            [learner, *ids],
+        )
+    }
+    directions = DIRECTIONS if mode == "random" else (mode,)
+    pool = [(w, d) for w in words for d in directions if len(words) == 1 or w["id"] != exclude]
+    weights = [BOX_WEIGHT[boxes.get((w["id"], d), 1)] for w, d in pool]
+    word, direction = random.choices(pool, weights=weights)[0]
+    prompt_field = word["de"] if direction == "de_en" else word["en"]
+    return {
+        "word_id": word["id"],
+        "direction": direction,
+        "prompt": checking.display(prompt_field),
+        "box": boxes.get((word["id"], direction), 1),
+    }
+
+
+class AnswerIn(BaseModel):
+    learner: int
+    word_id: int
+    direction: str
+    answer: str = Field(max_length=200)
+
+
+@app.post("/api/answer")
+def answer(body: AnswerIn):
+    if body.direction not in DIRECTIONS:
+        raise HTTPException(400, "Unbekannte Richtung.")
+    word = db.one("SELECT en, de FROM words WHERE id = ?", (body.word_id,))
+    if word is None:
+        raise HTTPException(404, "Vokabel nicht gefunden.")
+    expected, lang = (word["en"], "en") if body.direction == "de_en" else (word["de"], "de")
+    result = checking.check(body.answer, expected, lang)
+    with db.tx() as c:
+        c.execute(
+            """INSERT OR IGNORE INTO progress(learner_id, word_id, direction)
+               VALUES (?, ?, ?)""",
+            (body.learner, body.word_id, body.direction),
+        )
+        if result == "correct":
+            sql = "box = MIN(box + 1, 5), correct = correct + 1"
+        elif result == "almost":
+            sql = "almost = almost + 1"
+        else:
+            sql = "box = 1, wrong = wrong + 1"
+        c.execute(
+            f"""UPDATE progress SET {sql}, last_seen = datetime('now')
+                WHERE learner_id = ? AND word_id = ? AND direction = ?""",
+            (body.learner, body.word_id, body.direction),
+        )
+        box = c.execute(
+            "SELECT box FROM progress WHERE learner_id = ? AND word_id = ? AND direction = ?",
+            (body.learner, body.word_id, body.direction),
+        ).fetchone()["box"]
+    return {"result": result, "expected": checking.display(expected), "box": box}
+
+
+@app.get("/api/stats")
+def stats(learner: int, lessons: str):
+    ids = _lesson_ids(lessons)
+    marks = ",".join("?" * len(ids))
+    rows = db.query(
+        f"""SELECT w.id, w.en, w.de, l.name AS lesson,
+                   p_de.box AS box_de_en, p_en.box AS box_en_de,
+                   COALESCE(p_de.correct, 0) + COALESCE(p_en.correct, 0) AS correct,
+                   COALESCE(p_de.almost, 0) + COALESCE(p_en.almost, 0) AS almost,
+                   COALESCE(p_de.wrong, 0) + COALESCE(p_en.wrong, 0) AS wrong
+            FROM words w JOIN lessons l ON l.id = w.lesson_id
+            LEFT JOIN progress p_de ON p_de.word_id = w.id AND p_de.learner_id = ? AND p_de.direction = 'de_en'
+            LEFT JOIN progress p_en ON p_en.word_id = w.id AND p_en.learner_id = ? AND p_en.direction = 'en_de'
+            WHERE w.lesson_id IN ({marks})
+            ORDER BY wrong DESC, almost DESC, w.position""",
+        [learner, learner, *ids],
+    )
+    out = []
+    for r in rows:
+        d = dict(r)
+        d["en"], d["de"] = checking.display(r["en"]), checking.display(r["de"])
+        out.append(d)
+    return out
+
+
+# --- audio ----------------------------------------------------------------
+
+
+@app.get("/api/audio/{word_id}")
+def audio(word_id: int):
+    word = db.one("SELECT en FROM words WHERE id = ?", (word_id,))
+    if word is None:
+        raise HTTPException(404, "Vokabel nicht gefunden.")
+    path = speech.get(checking.speech_text(word["en"]))
+    if path is None:
+        raise HTTPException(503, "Sprachausgabe nicht verfügbar.")
+    return FileResponse(path, media_type="audio/mpeg", headers={"Cache-Control": "public, max-age=86400"})
+
+
+app.mount("/", StaticFiles(directory=Path(__file__).parent / "static", html=True), name="static")
