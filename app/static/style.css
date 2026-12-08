@@ -13,8 +13,9 @@
   --border: #d9deea;
   color-scheme: light dark;
 }
+/* Theme: follows the system unless chosen in the header (data-theme). */
 @media (prefers-color-scheme: dark) {
-  :root {
+  :root:not([data-theme=light]) {
     --bg: #12151c;
     --card: #1c212b;
     --text: #e6e9f0;
@@ -26,6 +27,19 @@
     --border: #313848;
   }
 }
+:root[data-theme=dark] {
+  color-scheme: dark;
+  --bg: #12151c;
+  --card: #1c212b;
+  --text: #e6e9f0;
+  --muted: #9aa3b5;
+  --accent: #6d9bff;
+  --ok-bg: #173323;
+  --almost-bg: #3a2f17;
+  --bad-bg: #3d1d1d;
+  --border: #313848;
+}
+:root[data-theme=light] { color-scheme: light; }
 
 * { box-sizing: border-box; }
 body {
@@ -228,3 +242,7 @@ button.suggestion { padding: 0.05rem 0.5rem; margin: 0.1rem 0.2rem; font-size: 0
   .modes { grid-template-columns: 1fr; }
   .mode span { grid-template-columns: auto 1fr; align-items: center; text-align: left; gap: 0.8rem; }
 }
+
+#theme { padding: 0.45rem 0.6rem; }
+.issues button.accept { padding: 0.05rem 0.5rem; margin: 0.1rem 0.2rem; font-size: 0.85rem; color: var(--ok); }
+#ed-table input.accepted { border: 2px dashed var(--ok) !important; }

@@ -46,6 +46,22 @@ function show(view) {
 }
 $$("nav button").forEach((b) => b.addEventListener("click", () => show(b.dataset.view)));
 
+// --- theme: automatic (system), light, dark ------------------------------
+
+const THEMES = [["", "🌗", "automatisch"], ["light", "☀️", "hell"], ["dark", "🌙", "dunkel"]];
+function applyTheme(t) {
+  document.documentElement.dataset.theme = t;
+  localStorage.setItem("theme", t);
+  const [, icon, label] = THEMES.find(([k]) => k === t) || THEMES[0];
+  $("#theme").textContent = icon;
+  $("#theme").title = `Darstellung: ${label} (klicken zum Wechseln)`;
+}
+$("#theme").addEventListener("click", () => {
+  const i = THEMES.findIndex(([k]) => k === (document.documentElement.dataset.theme || ""));
+  applyTheme(THEMES[(i + 1) % THEMES.length][0]);
+});
+applyTheme(localStorage.getItem("theme") || "");
+
 // --- learners -------------------------------------------------------------
 
 async function loadLearners() {
@@ -311,10 +327,12 @@ async function showWords(lesson) {
 
 // --- lesson editor: upload preview, spell check, edit, save ---------------
 
-const editor = { id: null };
+// Words marked "passt so" stay accepted while the editor is open.
+const editor = { id: null, accepted: new Set() };
 
 function openEditor(title, id, name, words) {
   editor.id = id;
+  editor.accepted.clear();
   $("#editor-title").textContent = title;
   $("#ed-name").value = name;
   $("#ed-table tbody").replaceChildren(...words.map((w) => editorRow(w.en, w.de)));
@@ -353,10 +371,13 @@ function rowWords(rows) {
   });
 }
 
-function showIssues(td, issues) {
+function showIssues(td, allIssues) {
   const input = td.querySelector("input");
   const box = td.querySelector(".issues");
+  const issues = allIssues.filter((i) => !editor.accepted.has(i.word));
   input.classList.toggle("misspelled", issues.length > 0);
+  input.classList.toggle("accepted", issues.length === 0 && allIssues.length > 0);
+  input.title = issues.length === 0 && allIssues.length > 0 ? "Vom Wörterbuch nicht gekannt, aber als richtig markiert" : "";
   box.replaceChildren(
     ...issues.map((i) =>
       el(
@@ -374,6 +395,14 @@ function showIssues(td, issues) {
             },
           }, s),
         ),
+        el("button", {
+          class: "accept",
+          title: "Das Wort stimmt so, das Wörterbuch kennt es nur nicht",
+          onclick: () => {
+            editor.accepted.add(i.word);
+            spellcheckRows([td.closest("tr")]);
+          },
+        }, "✓ passt so"),
       ),
     ),
   );
@@ -405,7 +434,9 @@ function updateSpellSummary() {
   const n = $$("#ed-table input.misspelled").length;
   msg(
     $("#ed-spell"),
-    n ? `⚠️ ${n} Feld(er) mit unbekannten Wörtern – bitte prüfen (Vorschlag antippen zum Übernehmen).` : "✅ Rechtschreibung geprüft, nichts gefunden.",
+    n
+      ? `⚠️ ${n} Feld(er) mit unbekannten Wörtern – Vorschlag antippen oder „✓ passt so“. Speichern geht trotzdem.`
+      : "✅ Rechtschreibung geprüft, nichts offen.",
     n ? "warn" : "ok",
   );
 }
@@ -443,8 +474,9 @@ $("#ed-add").addEventListener("click", () => {
 $("#ed-cancel").addEventListener("click", closeEditor);
 
 $("#ed-save").addEventListener("click", async () => {
+  // Unknown words never block saving: they only ask once.
   const n = $$("#ed-table input.misspelled").length;
-  if (n && !confirm(`${n} Feld(er) enthalten unbekannte Wörter. Trotzdem speichern?`)) return;
+  if (n && !confirm(`${n} Feld(er) enthalten Wörter, die das Wörterbuch nicht kennt. Trotzdem speichern?`)) return;
   try {
     const r = await api("/api/lessons", {
       method: "POST",
