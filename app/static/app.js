@@ -176,11 +176,20 @@ function selectedWordCount() {
   return state.lessons.filter((l) => ids.includes(l.id)).reduce((n, l) => n + l.words, 0);
 }
 
+// Questions in one pass: each word once, in mixed mode once in each direction.
+const passSize = () => selectedWordCount() * (mode() === "random" ? 2 : 1);
+
 function updateAllLabel() {
   const n = selectedWordCount();
-  $("#count-all").replaceChildren("Alle", el("small", {}, n ? `${n} Wörter, jedes einmal` : "jedes Wort einmal"));
+  const hint = !n
+    ? "jedes Wort einmal"
+    : mode() === "random"
+      ? `${n} Wörter, je einmal hin und zurück (${2 * n} Fragen)`
+      : `${n} Wörter, jedes einmal`;
+  $("#count-all").replaceChildren("Alle", el("small", {}, hint));
 }
 $("#lesson-picker").addEventListener("change", updateAllLabel);
+document.querySelectorAll("input[name=mode]").forEach((i) => i.addEventListener("change", updateAllLabel));
 
 // Question counter: any number from 1 to 500, remembered in the browser.
 const COUNT_MIN = 1;
@@ -209,7 +218,7 @@ function newRound(retryPairs = null) {
     : choice === "endless"
       ? null
       : choice === "all"
-        ? selectedWordCount()
+        ? passSize()
         : countValue();
   state.round = {
     total, // null = no end
@@ -290,10 +299,10 @@ async function nextWord() {
     return msg($("#setup-msg"), e.message, "error");
   }
   r.asked++;
-  // Retry rounds track id:direction pairs, normal rounds word ids.
-  r.seen.push(r.retry ? `${cur.word_id}:${cur.direction}` : cur.word_id);
-  // Once every word was asked, start over so long rounds keep going.
-  if (!r.retry && r.seen.length >= selectedWordCount()) r.seen = [];
+  r.seen.push(`${cur.word_id}:${cur.direction}`);
+  // Once every word (in mixed mode: every word in both directions) was asked,
+  // the next pass starts, so a longer count keeps going.
+  if (!r.retry && r.seen.length >= passSize()) r.seen = [];
   state.current = cur;
   state.answered = false;
   const toEnglish = cur.direction === "de_en";

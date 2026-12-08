@@ -203,11 +203,18 @@ def test_round_features(client):
     lesson = upload(client, "a;b\nc;d\ne;f\n").json()["lesson_id"]
     words = {w["en"]: w["id"] for w in client.get(f"/api/lessons/{lesson}/words").json()}
     p = {"learner": learner, "lessons": lesson, "mode": "de_en"}
-    # each word once: excluded ids are skipped while others remain
+    # each word once: excluded pairs are skipped while others remain
     seen = []
     for _ in range(3):
-        seen.append(client.get("/api/next", params={**p, "exclude": ",".join(map(str, seen))}).json()["word_id"])
-    assert sorted(seen) == sorted(words.values())
+        r = client.get("/api/next", params={**p, "exclude": ",".join(seen)}).json()
+        seen.append(f"{r['word_id']}:{r['direction']}")
+    assert sorted(int(x.split(":")[0]) for x in seen) == sorted(words.values())
+    # mixed mode: every word once in each direction
+    seen = []
+    for _ in range(6):
+        r = client.get("/api/next", params={**p, "mode": "random", "exclude": ",".join(seen)}).json()
+        seen.append(f"{r['word_id']}:{r['direction']}")
+    assert len(set(seen)) == 6
     # repeat mistakes: only the given pairs, in their direction
     for _ in range(10):
         r = client.get("/api/next", params={**p, "only": f"{words['c']}:en_de"}).json()

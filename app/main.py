@@ -204,13 +204,6 @@ def _lesson_ids(lessons_param: str) -> list[int]:
     return ids
 
 
-def _int_list(param: str) -> set[int]:
-    try:
-        return {int(x) for x in param.split(",") if x.strip()}
-    except ValueError as e:
-        raise HTTPException(400, "Ungültige Liste.") from e
-
-
 def _pairs(param: str) -> set[tuple[int, str]]:
     """'12:de_en,15:en_de' -> {(12, 'de_en'), (15, 'en_de')}"""
     out = set()
@@ -235,7 +228,8 @@ def next_word(
 ):
     """Pick the next word, weighted towards low Leitner boxes.
 
-    exclude: word ids already asked in this round (skipped while others remain),
+    exclude: "id:direction" pairs already asked in this round (skipped while
+             others remain), so in mixed mode every word comes both ways,
     last: the word just asked (never twice in a row if avoidable),
     only: "id:direction" pairs to restrict the round to (repeat the mistakes).
     """
@@ -263,8 +257,8 @@ def next_word(
         pool = [(w, d) for w in words for d in directions]
     if not pool:
         raise HTTPException(404, "Keine passenden Vokabeln gefunden.")
-    skip = _int_list(exclude)
-    fresh = [(w, d) for w, d in pool if w["id"] not in skip]
+    skip = _pairs(exclude)
+    fresh = [(w, d) for w, d in pool if (w["id"], d) not in skip]
     pool = fresh or pool
     if last is not None and len({w["id"] for w, _ in pool}) > 1:
         pool = [(w, d) for w, d in pool if w["id"] != last]
