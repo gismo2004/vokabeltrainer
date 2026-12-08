@@ -35,10 +35,15 @@
           <label class="mode"><input type="radio" name="mode" value="en_de"><span>🇬🇧 → 🇩🇪<small>Englisch nach Deutsch</small></span></label>
           <label class="mode"><input type="radio" name="mode" value="random" checked><span>🔀<small>Gemischt</small></span></label>
         </div>
-        <h2><span class="step">3</span> Wie viele Wörter?</h2>
+        <h2><span class="step">3</span> Wie viele Fragen?</h2>
         <div class="modes counts-pick">
-          <label class="mode"><input type="radio" name="count" value="10" checked><span>10</span></label>
-          <label class="mode"><input type="radio" name="count" value="20"><span>20</span></label>
+          <label class="mode count-fixed"><input type="radio" name="count" value="fixed" checked><span>
+            <span class="stepper">
+              <button type="button" id="count-minus" aria-label="weniger">−</button>
+              <input type="number" id="count-n" min="1" max="500" value="10" inputmode="numeric" aria-label="Anzahl Fragen">
+              <button type="button" id="count-plus" aria-label="mehr">＋</button>
+            </span>
+            <small>Fragen</small></span></label>
           <label class="mode"><input type="radio" name="count" value="all"><span id="count-all">Alle</span></label>
           <label class="mode"><input type="radio" name="count" value="endless"><span>∞<small>ohne Ende</small></span></label>
         </div>

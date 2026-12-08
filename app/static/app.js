@@ -182,16 +182,35 @@ function updateAllLabel() {
 }
 $("#lesson-picker").addEventListener("change", updateAllLabel);
 
+// Question counter: any number from 1 to 500, remembered in the browser.
+const COUNT_MIN = 1;
+const COUNT_MAX = 500;
+function countValue() {
+  const n = Math.round(Number($("#count-n").value));
+  return Math.min(COUNT_MAX, Math.max(COUNT_MIN, Number.isFinite(n) ? n : 10));
+}
+function setCount(n) {
+  $("#count-n").value = Math.min(COUNT_MAX, Math.max(COUNT_MIN, n));
+  localStorage.setItem("count", $("#count-n").value);
+  $("input[name=count][value=fixed]").checked = true;
+}
+$("#count-minus").addEventListener("click", (e) => { e.preventDefault(); setCount(countValue() - 1); });
+$("#count-plus").addEventListener("click", (e) => { e.preventDefault(); setCount(countValue() + 1); });
+$("#count-n").addEventListener("focus", () => { $("input[name=count][value=fixed]").checked = true; });
+$("#count-n").addEventListener("change", () => setCount(countValue()));
+if (localStorage.getItem("count")) $("#count-n").value = localStorage.getItem("count");
+
 // One practice round: its length, what was asked and what went wrong.
 function newRound(retryPairs = null) {
   const choice = $("input[name=count]:checked").value;
+  // A fixed count is asked exactly, repeating words once all were asked.
   const total = retryPairs
     ? retryPairs.length
     : choice === "endless"
       ? null
       : choice === "all"
         ? selectedWordCount()
-        : Math.min(Number(choice), selectedWordCount() * (mode() === "random" ? 2 : 1));
+        : countValue();
   state.round = {
     total, // null = no end
     asked: 0,
